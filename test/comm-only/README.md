@@ -40,7 +40,7 @@ reference them with source-tree-relative paths (`<this script dir>/../resources/
 never relative to the install prefix. This keeps the same checkout reproducible
 from any install prefix or build directory.
 
-## Scope and intended behavior
+## Intended behavior
 
 Running the two plugins together under `mavlink_hub` should behave simply:
 
