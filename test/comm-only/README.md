@@ -10,6 +10,11 @@ together under `mavlink_hub` from one install prefix. Its scenario/tag structure
 (`[automatable]` / `[human-observed]`) mirrors the `mavlink_hub` repository's
 `docs/functional-test.md`.
 
+The scripts only **set up and run** each scenario: they create the transports'
+loopback plumbing, render the fixtures, and launch `mavlink_hub`. What needs to
+be observed lives in the mavlink_hub TUI, so a **human observes the TUI and
+verifies the expected behavior** — the scripts perform no automatic check.
+
 ## Layout
 
 ```
@@ -56,20 +61,16 @@ Running the two plugins together under `mavlink_hub` should behave simply:
 
 The **presence of the expected SYS_ID in the presence_monitor report is the only
 hard requirement in every tier.** Frequency is a soft observation, never a hard
-gate — a frequency deviation is recorded as a note and never fails a check:
+gate — a frequency deviation is recorded as a note and never fails a scenario:
 
 - **Loopback (no hardware):** we control the traffic source, so the report should
-  also show a frequency approximately equal to the configured emission rate. That
-  frequency check is a **soft assertion** band of **\[0.7×, 1.4×\]** the emission
-  rate (for 1 Hz, accept any measured value in **0.7–1.4 Hz**) rather than an
-  exact gate. The presence_monitor's 5-event sliding window measures
-  `events ÷ (newest – oldest)`, so a steady 1 Hz source reads ~1.25 Hz; the wide
-  band absorbs that window behavior and normal UI-refresh jitter, and any in-band
-  deviation is recorded as a note, not a failure. Note also that the reading can
-  spike very high for the first seconds after connect: bytes buffered while the
-  peer was not yet connected drain as a near-simultaneous burst, and the 5-event
-  window divides that burst by a near-zero span. It settles to the steady rate
-  within a few seconds; judge the frequency only after it settles.
+  also show a frequency approximately equal to the configured emission rate —
+  a soft assertion within **±~15%** of `heartbeat_freq`. Note that the reading
+  can spike very high for the first seconds after connect: bytes buffered while
+  the peer was not yet connected drain as a near-simultaneous burst, and the
+  5-event sliding window divides that burst by a near-zero span. It settles to
+  the steady rate within a few seconds; judge the frequency only after it
+  settles, and record a still-abnormal value as a note.
 - **Real hardware (serial Pixhawk; UDP shared with PX4/QGC):** a real PX4 emits
   much more than `HEARTBEAT`, so its reported frequency is an **aggregate
   inbound** rate, not a heartbeat rate. Any frequency deviation here, and any
@@ -115,6 +116,12 @@ per-role `<PLAN>` / `<DEVICE>` / port placeholders, then launch `mavlink_hub`.
 `LD_LIBRARY_PATH` is pointed at `<prefix>/lib` so the dlopen'ed plugin transports
 can resolve their dependencies.
 
+In every scenario the **receiver** hub (the one running `presence_monitor`)
+opens in the foreground so its TUI is observable; the sender hub runs in the
+background. Observe the receiver's TUI **Agent list → Report** column for the
+`presence` agent and verify the expected behavior by eye. Ctrl-C quits and tears
+everything down.
+
 ### Loopback serial (no hardware)
 
 ```sh
@@ -125,15 +132,6 @@ test/comm-only/scripts/run_loopback_serial.sh \
 `run_loopback_serial.sh` starts a socat virtual PTY pair, runs a **sender** hub
 (with `heartbeat_generator`) off one end in the background, and runs a
 **receiver** hub (with `presence_monitor`) off the other end in the foreground.
-Read the receiver's TUI **Agent list → Report** column for the `presence` agent.
-
-Add `--check` to run both hubs headless and assert the pass criteria
-automatically (exits 0 on PASS, 1 on FAIL) — the CI/`[automatable]` path:
-
-```sh
-test/comm-only/scripts/run_loopback_serial.sh \
-  --prefix <prefix> --hub <hub> --check
-```
 
 ### Loopback UDP (no hardware)
 
@@ -145,8 +143,7 @@ test/comm-only/scripts/run_loopback_udp.sh \
 `run_loopback_udp.sh` runs two hub instances on localhost: a **sender** (its UDP
 endpoint sends `heartbeat_generator` traffic to `127.0.0.1:<recv-port>`) in the
 background, and a **receiver** (its UDP endpoint binds `<recv-port>` with
-`presence_monitor`) in the foreground. Read the receiver's TUI **Agent list →
-Report** column. Add `--check` for the headless automated pass.
+`presence_monitor`) in the foreground.
 
 ### Real-hardware serial (Pixhawk)
 
@@ -165,22 +162,16 @@ test/comm-only/scripts/run_real_udp.sh --prefix <prefix> --hub <hub> \
 ## Scenarios and pass criteria
 
 Each scenario below lists its setup and explicit pass criteria tied to
-observable `presence_monitor` reports. `[automatable]` means its outcome can be
-decided without a live TUI — either a clean exit / staying alive, or (for the
-loopback tiers, with `--check`) by mining the receiver's captured stream for the
-presence_monitor report token. `[human-observed]` means the default observing
-mode needs a person to read the receiver's TUI report.
+observable `presence_monitor` reports. Every pass criterion is
+`[human-observed]`: the operator reads the receiver's TUI report (the scripts
+perform no automatic check).
 
-| Id | Tier | Transport/Peer | Setup | Pass criteria | Tags |
-|----|------|----------------|-------|---------------|------|
-| LS | loopback | serial over socat PTY pair | `run_loopback_serial.sh` | Both hubs stay alive (no crash) | [automatable] |
-| LS | loopback | serial over socat PTY pair | `--check` | Receiver `presence` report contains SYS_ID **99** (the heartbeat_generator's sysid) | [automatable] |
-| LS | loopback | serial over socat PTY pair | `--check` | Report frequency within **\[0.7, 1.4\]×** `heartbeat_freq` — soft assertion, recorded as a note | [automatable] |
-| LS | loopback | serial over socat PTY pair | default (observe) | As above, read from the receiver TUI | [human-observed] |
-| LU | loopback | UDP over localhost (two hubs) | `run_loopback_udp.sh` | Both hubs stay alive (no crash) | [automatable] |
-| LU | loopback | UDP over localhost (two hubs) | `--check` | Receiver `presence` report contains SYS_ID **99** (the heartbeat_generator's sysid) | [automatable] |
-| LU | loopback | UDP over localhost (two hubs) | `--check` | Report frequency within **\[0.7, 1.4\]×** `heartbeat_freq` — soft assertion, recorded as a note | [automatable] |
-| LU | loopback | UDP over localhost (two hubs) | default (observe) | As above, read from the receiver TUI | [human-observed] |
+| Id | Tier | Transport/Peer | Setup | Pass criteria | Tag |
+|----|------|----------------|-------|---------------|-----|
+| LS | loopback | serial over socat PTY pair | `run_loopback_serial.sh` | Both hubs stay up, no crash; the receiver's `presence` report contains SYS_ID **99** (the heartbeat_generator's sysid) | [human-observed] |
+| LS | loopback | serial over socat PTY pair | " | Report frequency ≈ `heartbeat_freq` within **±~15%** — soft assertion, recorded as a note | [human-observed] |
+| LU | loopback | UDP over localhost (two hubs) | `run_loopback_udp.sh` | Both hubs stay up, no crash; the receiver's `presence` report contains SYS_ID **99** (the heartbeat_generator's sysid) | [human-observed] |
+| LU | loopback | UDP over localhost (two hubs) | " | Report frequency ≈ `heartbeat_freq` within **±~15%** — soft assertion, recorded as a note | [human-observed] |
 | RS | real HW | serial Pixhawk | `run_real_serial.sh --device <pt>` | `presence` report contains the autopilot's SYS_ID, confirmed manually via QGroundControl / MissionPlanner or another stable system | [human-observed] |
 | RU | real HW | UDP shared with PX4 / QGC | `run_real_udp.sh` | `presence` report contains the expected peer SYS_ID(s), at minimum the autopilot's SYS_ID (typically 1) | [human-observed] |
 
@@ -195,7 +186,9 @@ note; it is not a failure.
   transport plugins; the per-role user plans decide which endpoints/agents are
   actually created. Loading an unused plugin is harmless.
 - Fixtures resolve relative to the source tree. The scripts never install
-  anything and never write into the install prefix.
+  anything and never write into the install prefix; their only byproduct is a
+  temporary dir holding the rendered configs/plans and the background sender
+  hub's log, removed on exit.
 - The default loopback heartbeat SYS_ID is **99**, chosen to be distinct from the
   common autopilot default (1) and from the heartbeat_generator's default (255),
   so the expected SYS_ID in the pass criteria is unambiguous.
