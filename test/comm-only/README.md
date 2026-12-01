@@ -56,7 +56,7 @@ Running the two plugins together under `mavlink_hub` should behave simply:
 
 The **presence of the expected SYS_ID in the presence_monitor report is the only
 hard requirement in every tier.** Frequency is a soft observation, never a hard
-gate:
+gate — a frequency deviation is recorded as a note and never fails a check:
 
 - **Loopback (no hardware):** we control the traffic source, so the report should
   also show a frequency approximately equal to the configured emission rate. That
@@ -65,7 +65,11 @@ gate:
   exact gate. The presence_monitor's 5-event sliding window measures
   `events ÷ (newest – oldest)`, so a steady 1 Hz source reads ~1.25 Hz; the wide
   band absorbs that window behavior and normal UI-refresh jitter, and any in-band
-  deviation is recorded as a note, not a failure.
+  deviation is recorded as a note, not a failure. Note also that the reading can
+  spike very high for the first seconds after connect: bytes buffered while the
+  peer was not yet connected drain as a near-simultaneous burst, and the 5-event
+  window divides that burst by a near-zero span. It settles to the steady rate
+  within a few seconds; judge the frequency only after it settles.
 - **Real hardware (serial Pixhawk; UDP shared with PX4/QGC):** a real PX4 emits
   much more than `HEARTBEAT`, so its reported frequency is an **aggregate
   inbound** rate, not a heartbeat rate. Any frequency deviation here, and any
@@ -171,11 +175,11 @@ mode needs a person to read the receiver's TUI report.
 |----|------|----------------|-------|---------------|------|
 | LS | loopback | serial over socat PTY pair | `run_loopback_serial.sh` | Both hubs stay alive (no crash) | [automatable] |
 | LS | loopback | serial over socat PTY pair | `--check` | Receiver `presence` report contains SYS_ID **99** (the heartbeat_generator's sysid) | [automatable] |
-| LS | loopback | serial over socat PTY pair | `--check` | Report frequency within **\[0.7, 1.4\]×** `heartbeat_freq` — soft assertion | [automatable] |
+| LS | loopback | serial over socat PTY pair | `--check` | Report frequency within **\[0.7, 1.4\]×** `heartbeat_freq` — soft assertion, recorded as a note | [automatable] |
 | LS | loopback | serial over socat PTY pair | default (observe) | As above, read from the receiver TUI | [human-observed] |
 | LU | loopback | UDP over localhost (two hubs) | `run_loopback_udp.sh` | Both hubs stay alive (no crash) | [automatable] |
 | LU | loopback | UDP over localhost (two hubs) | `--check` | Receiver `presence` report contains SYS_ID **99** (the heartbeat_generator's sysid) | [automatable] |
-| LU | loopback | UDP over localhost (two hubs) | `--check` | Report frequency within **\[0.7, 1.4\]×** `heartbeat_freq` — soft assertion | [automatable] |
+| LU | loopback | UDP over localhost (two hubs) | `--check` | Report frequency within **\[0.7, 1.4\]×** `heartbeat_freq` — soft assertion, recorded as a note | [automatable] |
 | LU | loopback | UDP over localhost (two hubs) | default (observe) | As above, read from the receiver TUI | [human-observed] |
 | RS | real HW | serial Pixhawk | `run_real_serial.sh --device <pt>` | `presence` report contains the autopilot's SYS_ID, confirmed manually via QGroundControl / MissionPlanner or another stable system | [human-observed] |
 | RU | real HW | UDP shared with PX4 / QGC | `run_real_udp.sh` | `presence` report contains the expected peer SYS_ID(s), at minimum the autopilot's SYS_ID (typically 1) | [human-observed] |

@@ -50,15 +50,21 @@ mhp_test_tmpdir() {
 
 # Install an EXIT cleanup trap that removes the temp dir this runner created
 # (unless MHP_TEST_TMPDIR was set by the caller, in which case it is left alone).
+# If MHP_TEST_EXTRA_TEARDOWN names a function, it is run first — runners use it
+# to kill their socat/hub children on every exit path (including Ctrl-C).
 mhp_test_cleanup_on_exit() {
   local override=""
   [ -n "${MHP_TEST_TMPDIR:-}" ] && override=1
   mhp_init_tmpdir
   local tmpdir="$MHP_TEST_TMPDIR"
+  local pre=""
+  if [ -n "${MHP_TEST_EXTRA_TEARDOWN:-}" ]; then
+    pre="${MHP_TEST_EXTRA_TEARDOWN}; "
+  fi
   if [ -n "$override" ]; then
-    trap "exit \$?" EXIT
+    trap "${pre}exit \$?" EXIT
   else
-    trap "rm -rf \"$tmpdir\"; exit \$?" EXIT
+    trap "${pre}rm -rf \"$tmpdir\"; exit \$?" EXIT
   fi
 }
 

@@ -88,6 +88,15 @@ if [ -n "${FREQ:-}" ]; then HEARTBEAT_FREQ="$FREQ"; fi
 if [ -n "${SYSID:-}" ]; then HEARTBEAT_SYSID="$SYSID"; fi
 [ "$CHECK" -eq 1 ] && { [ "$WAIT_S" -lt 8 ] && WAIT_S=8; }
 
+# Tear down both hubs on EVERY exit path (including a Ctrl-C'd foreground
+# receiver, whose non-zero exit would otherwise trip set -e before the explicit
+# teardown below runs).
+mhp_teardown() {
+  [ -n "${SENDER_PID:-}" ] && kill "$SENDER_PID" 2>/dev/null || true
+  [ -n "${RECV_PID:-}" ] && kill "$RECV_PID" 2>/dev/null || true
+  wait 2>/dev/null || true
+}
+MHP_TEST_EXTRA_TEARDOWN=mhp_teardown
 mhp_test_cleanup_on_exit
 TMPDIR_RUN="$MHP_TEST_TMPDIR"
 # -- render the per-role plans ------------------------------------------------
@@ -128,14 +137,15 @@ if [ "$CHECK" -eq 1 ]; then
     echo "  FAIL: presence_monitor report does not show SYS_ID ${HEARTBEAT_SYSID}"
     PASS=0
   fi
-  if ! mhp_check_frequency "$TMPDIR_RUN/receiver.log" "$HEARTBEAT_SYSID" \
-      "$HEARTBEAT_FREQ" "$FREQ_LO" "$FREQ_HI"; then
-    PASS=0   # frequency is soft: a deviation is a note, recorded below
-  fi
+  # Frequency is a SOFT assertion: an out-of-band reading is recorded as a note,
+  # never a failure (the pass rule is SYS_ID presence only). Readings can spike
+  # transiently right after connect while a buffered burst drains.
+  mhp_check_frequency "$TMPDIR_RUN/receiver.log" "$HEARTBEAT_SYSID" \
+    "$HEARTBEAT_FREQ" "$FREQ_LO" "$FREQ_HI" || true
   echo "  (last report token: $(presence_report_token "$TMPDIR_RUN/receiver.log"))"
 
-  kill "${SENDER_PID:-}" "${RECV_PID:-}" 2>/dev/null || true
-  wait 2>/dev/null || true
+  # teardown (also wired as the EXIT trap)
+  mhp_teardown
   if [ "$PASS" -eq 1 ]; then
     echo "RESULT: PASS"
     exit 0
@@ -148,11 +158,10 @@ fi
 echo "== Launching receiver hub (foreground) =="
 echo "Give it a few seconds, then read the presence_monitor report below."
 sleep "$WAIT_S"
-mhp_launch_hub "receiver" "$RECV_PLAN"
-RECV_STATUS=$?
+RECV_STATUS=0
+mhp_launch_hub "receiver" "$RECV_PLAN" || RECV_STATUS=$?
 
-# -- teardown -----------------------------------------------------------------
+# -- teardown (also wired as the EXIT trap) ------------------------------------
 echo "== Teardown =="
-[ -n "${SENDER_PID:-}" ] && kill "$SENDER_PID" 2>/dev/null || true
-wait 2>/dev/null || true
+mhp_teardown
 exit "$RECV_STATUS"
