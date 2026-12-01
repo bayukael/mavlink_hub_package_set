@@ -1,0 +1,27 @@
+{
+  "policy": "best_effort",
+  "endpoint_list": [
+    {
+      "name": "loopback_udp",
+      "type": "UdpByteTransport",
+      "config": {
+        "local_port": "<LOCAL_PORT>",
+        "remote_address": "127.0.0.1",
+        "remote_port": "<REMOTE_PORT>",
+        "read_timeout_ms": "1000",
+        "write_timeout_ms": "1000"
+      },
+      "connect_on_create": true
+    }
+  ],
+  "agent_list": [
+    {
+      "name": "presence",
+      "type": "presence_monitor",
+      "config": {
+        "mavlink_endpoint_name": "loopback_udp"
+      },
+      "start_on_create": true
+    }
+  ]
+}

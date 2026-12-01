@@ -1,0 +1,24 @@
+{
+  "policy": "best_effort",
+  "endpoint_list": [
+    {
+      "name": "loopback_serial",
+      "type": "SerialByteTransport",
+      "config": {
+        "device_path": "<DEVICE>",
+        "baud_rate": "115200"
+      },
+      "connect_on_create": true
+    }
+  ],
+  "agent_list": [
+    {
+      "name": "presence",
+      "type": "presence_monitor",
+      "config": {
+        "mavlink_endpoint_name": "loopback_serial"
+      },
+      "start_on_create": true
+    }
+  ]
+}

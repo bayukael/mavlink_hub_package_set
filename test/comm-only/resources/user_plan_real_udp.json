@@ -1,0 +1,35 @@
+{
+  "policy": "best_effort",
+  "endpoint_list": [
+    {
+      "name": "px4_udp",
+      "type": "UdpByteTransport",
+      "config": {
+        "local_port": "<LOCAL_PORT>",
+        "remote_address": "<REMOTE_ADDR>",
+        "remote_port": "<REMOTE_PORT>",
+        "read_timeout_ms": "1000",
+        "write_timeout_ms": "1000"
+      },
+      "connect_on_create": true
+    }
+  ],
+  "agent_list": [
+    {
+      "name": "heartbeat",
+      "type": "heartbeat_generator",
+      "config": {
+        "heartbeat_freq": "1"
+      },
+      "start_on_create": true
+    },
+    {
+      "name": "presence",
+      "type": "presence_monitor",
+      "config": {
+        "mavlink_endpoint_name": "px4_udp"
+      },
+      "start_on_create": true
+    }
+  ]
+}

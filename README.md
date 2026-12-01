@@ -15,12 +15,18 @@ mavlink_hub_package_set/
 ├── bundles/
 │   ├── deps.cmake          # the mavlink_hub dependencies bundle (-DBUNDLE=deps)
 │   ├── minimal.cmake       # the minimal mavlink_hub bundle (-DBUNDLE=minimal)
+│   ├── comm-only.cmake     # the communications-only bundle (-DBUNDLE=comm-only)
 │   ├── px4_hitl.cmake      # the PX4 HITL plugin bundle (-DBUNDLE=px4_hitl)
 │   └── common/             # helpers shared by bundles
 │       ├── MakeDependency.cmake    # wraps a repo as an ExternalProject
 │       └── init_submodules.cmake   # best-effort submodule init (HTTPS override)
 ├── resources/
 │   └── px4_hitl/           # example UserPlan docs + app config for the PX4 HITL bundle
+├── test/
+│   └── comm-only/          # integration test for the comm-only bundle
+│       ├── README.md       # scenario/tag reference + how to run
+│       ├── scripts/        # reproducible runners (loopback + real-hardware tiers)
+│       └── resources/      # source-tree app-config + user-plan fixtures
 └── README.md
 ```
 
@@ -30,7 +36,8 @@ mavlink_hub_package_set/
 | ------ | -------- | ----- |
 | `deps` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk` | Dependency-only. No plugins, no Gazebo/serial pieces, no runnable app. |
 | `minimal` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk`, `mavlink_hub` | Runs the minimal `mavlink_hub` app. No plugins, no Gazebo/serial pieces. |
-| `px4_hitl` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_gz_agent` | The complete MAVLink/Gazebo bridge for PX4 HITL: the minimal stack plus all the plugins (heartbeat generator, UDP/serial transports) and the Gazebo/serial pieces. Ships example UserPlans + app config in `resources/px4_hitl/`. Requires the Gazebo Garden system packages to build `mavlink_hub_gz_agent`. |
+| `comm-only` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_presence_monitor` | The **communications-only** bundle: the runnable `mavlink_hub` plus the real serial/UDP transports and the two MAVLink-traffic agent plugins, **Gazebo-free** (no `mavlink_hub_gz_agent`). The vehicle for the `test/comm-only/` integration test. |
+| `px4_hitl` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_gz_agent`, `mavlink_hub_presence_monitor` | The complete MAVLink/Gazebo bridge for PX4 HITL: everything `comm-only` ships plus the `gz_agent` and the Gazebo pieces. It also carries the `presence_monitor`, so it stays in lockstep with `comm-only`. Requires the Gazebo Garden system packages to build `mavlink_hub_gz_agent`. |
 
 ## Requirements
 
@@ -111,6 +118,39 @@ plugin (heartbeat generator, UDP transport) nor any Gazebo/serial piece
 (`mavlink_hub_gz_agent`, `serial_byte_transport`, `serial_device`). Those belong
 to the PX4 HITL plugin bundle.
 
+### What the `comm-only` bundle builds
+
+The `comm-only` bundle is the **communications-only** vehicle for the integration
+test in [`test/comm-only/`](test/comm-only/README.md): the runnable `mavlink_hub`
+plus the real byte transports and the two MAVLink-traffic agent plugins, with **no
+Gazebo**. It builds, in dependency order, into one install prefix:
+
+1. **byte_transport** — `PendarlabByteTransport` (target `pendarlab::ByteTransport`)
+2. **serial_device** — `PendarlabSerialDevice` (target `pendarlab::SerialDevice`)
+3. **mavlink_endpoint** — `PendarlabMavlinkEndpoint` (target `pendarlab::MavlinkEndpoint`)
+4. **mavlink_hub_sdk** — `PendarlabMavlinkHubSdk` (target `pendarlab::MavlinkHubSdk`)
+5. **udp_byte_transport** — `PendarlabUdpByteTransport` (target `pendarlab::UdpByteTransport`)
+6. **serial_byte_transport** — `PendarlabSerialByteTransport` (target `pendarlab::SerialByteTransport`)
+7. **mavlink_hub** — the runnable CLI application (`mavlink_hub` executable; not installed, runs from its build tree)
+8. **mavlink_hub_heartbeat_generator** — the `heartbeat_generator` agent plugin (`libmavlink_hub_heartbeat_generator.so`)
+9. **mavlink_hub_presence_monitor** — the `presence_monitor` agent plugin (`libmavlink_hub_presence_monitor.so`)
+
+It deliberately omits the Gazebo pieces: no `mavlink_hub_gz_agent` and no Gazebo
+system packages. The transport libs and the two agent plugins are installed into
+`<prefix>/lib`. Build it with:
+
+```sh
+cmake -S . -B build-comm-only -DBUNDLE=comm-only -DCMAKE_INSTALL_PREFIX=<prefix>
+cmake --build build-comm-only -j8
+cmake --install build-comm-only
+```
+
+The `mavlink_hub` executable is produced in the bundle's build tree and run from
+there. The integration test in `test/comm-only/` runs it against the real
+transports/agents — a hardware-free loopback tier (serial via socat, UDP over
+localhost) and a documented real-hardware tier. See
+`test/comm-only/README.md` for the full scenario/tag reference and how to run it.
+
 ### What the `px4_hitl` bundle builds
 
 The `px4_hitl` bundle is the **complete** MAVLink/Gazebo bridge for running PX4 in
@@ -126,9 +166,10 @@ Gazebo/serial pieces:
 7. **mavlink_hub** — the runnable CLI application (`mavlink_hub` executable)
 8. **mavlink_hub_heartbeat_generator** — the `heartbeat_generator` agent plugin (`libmavlink_hub_heartbeat_generator.so`)
 9. **mavlink_hub_gz_agent** — the `gz_agent` agent plugin (`libmavlink_hub_gz_agent.so`)
+10. **mavlink_hub_presence_monitor** — the `presence_monitor` agent plugin (`libmavlink_hub_presence_monitor.so`)
 
 The transport libraries and agent plugins are all installed into `<prefix>/lib`,
-so `mavlink_hub`'s runtime loader (`dlopen`) can find them; shipped `resources/px4_hitl/app_config.json` loads all four. Build it with:
+so `mavlink_hub`'s runtime loader (`dlopen`) can find them; shipped `resources/px4_hitl/app_config.json` loads all five. Build it with:
 
 ```sh
 cmake -S . -B build-px4-hitl -DBUNDLE=px4_hitl -DCMAKE_INSTALL_PREFIX=<prefix>

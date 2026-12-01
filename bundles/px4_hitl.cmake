@@ -10,7 +10,8 @@
 #        ├──> mavlink_endpoint ──> mavlink_hub_sdk ──> mavlink_hub
 #        ├──> udp_byte_transport
 #        ├──> mavlink_hub_heartbeat_generator (plugin)
-#        └──> mavlink_hub_gz_agent           (plugin)
+#        ├──> mavlink_hub_gz_agent           (plugin)
+#        └──> mavlink_hub_presence_monitor   (plugin)
 #     serial_device ──> serial_byte_transport
 #
 # This bundle is distinct from the minimal mavlink_hub bundle (bundles/minimal.cmake):
@@ -111,4 +112,17 @@ add_mhp_dependency(mavlink_hub_gz_agent
     GIT_TAG main
     DEPENDS mavlink_hub_sdk
     INSTALL_COPY libmavlink_hub_gz_agent.so
+)
+
+# mavlink_hub_presence_monitor — an mavlink_hub Agent plugin that listens to a
+# MAVLink endpoint and reports the per-SYS_ID incoming message frequency. It is
+# kept in this bundle so px4_hitl remains the complete agent/transport set and does
+# not drift from the comm-only bundle (bundles/comm-only.cmake). It builds against
+# the installed SDK and has no install rules, so INSTALL_COPY places the plugin
+# .so into <prefix>/lib.
+add_mhp_dependency(mavlink_hub_presence_monitor
+    GIT_REPOSITORY https://github.com/bayukael/mavlink_hub_presence_monitor.git
+    GIT_TAG main
+    DEPENDS mavlink_hub_sdk
+    INSTALL_COPY libmavlink_hub_presence_monitor.so
 )
