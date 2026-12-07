@@ -62,14 +62,21 @@ agents' reports. The two agents behave simply:
   unambiguous).
 - **`mavlink_hub_presence_monitor`** counts **every** inbound MAVLink message on
   its endpoint, grouped by SYS_ID, and reports a per-SYS_ID incoming frequency as
-  `|all:<hz>|<sysid>:<hz>|...|` (e.g. `|all:1.0|99:1.0|`). In these single-hub
-  scenarios nothing sends *to* the hub, so its report is empty / `0.0` — the point
-  is that the agent loads, connects, and the TUI stays responsive.
+  `|all:<hz>|<sysid>:<hz>|...|` (e.g. `|all:1.0|99:1.0|`).
+
+For the two **combined** scenarios (`run_heartbeat_generator_and_presence_monitor_*`)
+the endpoints are wired to **loop back**, so this hub's own heartbeats come back
+to it as inbound traffic and the `presence` agent's Report column shows SYS_ID
+**99** at about the heartbeat rate (e.g. `|all:1.0|99:1.0|`). The isolated
+`run_presence_monitor_*`/`run_nothing_*` scenarios have no traffic source, so
+their presence report stays empty / `0.0` — the point there is that each piece
+loads, connects, and the TUI stays responsive.
 
 The **pass criteria (all `[human-observed]`)** are: the TUI opens and stays
-responsive, shows the agents/endpoints the scenario declares, and the
-`presence` agent's Report column updates without the TUI becoming sluggish. The
-heartbeat frequency is a soft observation, not a gate.
+responsive and shows the agents/endpoints the scenario declares; in the combined
+scenarios the `presence` agent's Report column additionally shows the
+heartbeat_generator's SYS_ID (**99**). The heartbeat frequency is a soft
+observation, not a gate.
 
 ## Requirements
 
@@ -107,7 +114,7 @@ build-comm-only/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub --help
 
 Every script takes `--prefix <prefix>` and `--hub <path-to-mavlink_hub>` (see
 each `--help` for scenario options such as `--baud`, `--freq`,
-`--local-port`/`--remote-port`). A script:
+`--local-port`/`--remote-port`, or `--port` for the UDP loopback). A script:
 
 1. sets up its transport plumbing (for `*_pty.sh`: a socat virtual PTY pair; the
    hub's serial endpoint opens one end — nothing listens on the other);
@@ -140,15 +147,19 @@ responsive and shows the declared agents/endpoints.
 | `run_heartbeat_generator_udp.sh` | UDP (localhost) | `heartbeat_generator` | Agent List shows `heartbeat` active; TUI responsive. |
 | `run_presence_monitor_pty.sh` | serial (socat PTY) | `presence_monitor` | Agent List shows `presence` active; its Report is empty/`0.0`; TUI responsive. |
 | `run_presence_monitor_udp.sh` | UDP (localhost) | `presence_monitor` | Agent List shows `presence` active; its Report is empty/`0.0`; TUI responsive. |
-| `run_heartbeat_generator_and_presence_monitor_pty.sh` | serial (socat PTY) | both | Both agents listed and active; TUI responsive. |
-| `run_heartbeat_generator_and_presence_monitor_udp.sh` | UDP (localhost) | both | Both agents listed and active; TUI responsive. |
+| `run_heartbeat_generator_and_presence_monitor_pty.sh` | serial (socat PTY pair, cross-wired `pty_tx` <-> `pty_rx`) | both | Both agents active; the `presence` report shows SYS_ID **99** at ~the heartbeat rate. |
+| `run_heartbeat_generator_and_presence_monitor_udp.sh` | UDP (self-loopback, local port == remote port) | both | Both agents active; the `presence` report shows SYS_ID **99** at ~the heartbeat rate. |
 
-> In these single-hub scenarios the heartbeat_generator's HEARTBEATs go out to a
-> PTY/UDP far end with no listener, so they do **not** come back to the same hub;
-> presence_monitor therefore sees no inbound traffic and reports nothing / `0.0`.
-> To observe presence_monitor actually counting the heartbeat SYS_ID you would run
-> a *second* hub on the far end (the heartbeat into presence test). These granular
-> scripts are intentionally the isolated, single-hub building blocks.
+> The two **combined** scenarios loop the endpoint back so the heartbeat_generator's
+> HEARTBEATs return to the same hub as inbound traffic: over **UDP** the endpoint
+> binds and connects to the **same local port** (127.0.0.1, `local_port ==
+> remote_port`), so the datagram is delivered back to the same socket; over
+> **serial** the hub declares **two** serial endpoints on the two ends of the
+> socat PTY pair (`pty_tx` for the heartbeat target, `pty_rx` for presence), and
+> socat bridges the ends so a write on `pty_tx` is read on `pty_rx`. The isolated
+> `run_presence_monitor_*` / `run_nothing_*` scenarios have no traffic source, so
+> their presence report stays empty / `0.0` — they exist to observe each piece's
+> load/connect/TUI behavior in isolation.
 
 ## Notes
 

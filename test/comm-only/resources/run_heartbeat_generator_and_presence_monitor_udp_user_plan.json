@@ -5,9 +5,9 @@
       "name": "udp",
       "type": "UdpByteTransport",
       "config": {
-        "local_port": "<LOCAL_PORT>",
+        "local_port": "<PORT>",
         "remote_address": "127.0.0.1",
-        "remote_port": "<REMOTE_PORT>",
+        "remote_port": "<PORT>",
         "read_timeout_ms": "1000",
         "write_timeout_ms": "1000"
       },

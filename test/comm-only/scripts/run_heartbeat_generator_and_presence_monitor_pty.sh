@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 #
 # run_heartbeat_generator_and_presence_monitor_pty.sh — run one mavlink_hub
-# instance with BOTH the heartbeat_generator and the presence_monitor agents
-# against a serial_byte_transport endpoint on a socat virtual PTY, in the
-# FOREGROUND so the TUI is observable.
+# instance with BOTH the heartbeat_generator and the presence_monitor agents over
+# a pair of serial_byte_transport endpoints that LOOPS BACK through a socat PTY
+# pair, in the FOREGROUND so the TUI is observable.
 #
-# The heartbeat_generator sends its HEARTBEATs out the serial endpoint (PTY A),
-# which socat relays to PTY B. The serial endpoint is a single direction of the
-# same hub, so this exercises the two agents + the serial transport together in
-# one hub. To actually loop the heartbeats back to presence_monitor you must run
-# a second hub on PTY B (out of scope for a single-hub scenario), so presence sees
-# only inbound traffic this hub receives.
+# socat provides a virtual PTY pair whose two ends are bridged to each other. The
+# hub declares TWO serial endpoints, one per PTY end:
+#   - pty_tx (device = PTY end A): the heartbeat_generator targets this endpoint;
+#   - pty_rx (device = PTY end B): the presence_monitor listens on this endpoint.
+# A HEARTBEAT written by the hub to pty_tx travels out PTY A, across the socat
+# bridge, to PTY B, where the hub's pty_rx endpoint reads it as inbound traffic;
+# the presence_monitor therefore counts the heartbeat_generator's messages and
+# reports its SYS_ID 99 / its emission rate.
 #
 # User plan: resources/run_heartbeat_generator_and_presence_monitor_pty_user_plan.json
 
@@ -26,9 +28,10 @@ FREQ="1"
 show_help() {
   cat <<EOF
 Usage: run_heartbeat_generator_and_presence_monitor_pty.sh --prefix <dir> --hub <file> [options]
-Runs mavlink_hub with heartbeat_generator AND presence_monitor agents on a
-serial_byte_transport endpoint backed by a socat virtual PTY (foreground; observe
-the TUI, then Ctrl-C).
+Runs mavlink_hub with heartbeat_generator AND presence_monitor agents over two
+serial_byte_transport endpoints on a socat PTY pair (pty_tx <-> pty_rx), so
+presence_monitor reports the heartbeat_generator's SYS_ID 99.
+Foreground; observe the TUI, then Ctrl-C.
 Options:
     --prefix <dir>   Install prefix of the comm-only bundle.
     --hub <file>     Path to the mavlink_hub executable.
@@ -63,9 +66,10 @@ mhp_teardown() { [ -n "${SOCAT_PID:-}" ] && kill "$SOCAT_PID" 2>/dev/null || tru
 MHP_TEST_EXTRA_TEARDOWN=mhp_teardown
 mhp_test_cleanup_on_exit
 PTY_A="$MHP_TEST_TMPDIR/ptyA"; PTY_B="$MHP_TEST_TMPDIR/ptyB"
-echo "== socat virtual PTY =="
+echo "== socat virtual PTY pair (bridged) =="
 mhp_setup_pty "$PTY_A" "$PTY_B" || exit 1
-echo "  * hub serial endpoint -> $PTY_A"
+echo "  * pty_tx (heartbeat target) -> $PTY_A"
+echo "  * pty_rx (presence listen)  -> $PTY_B"
 
 mhp_run "run_heartbeat_generator_and_presence_monitor_pty_user_plan.json" \
-  "DEVICE=$PTY_A" "BAUD=$BAUD" "FREQ=$FREQ"
+  "DEVICE_A=$PTY_A" "DEVICE_B=$PTY_B" "BAUD=$BAUD" "FREQ=$FREQ"

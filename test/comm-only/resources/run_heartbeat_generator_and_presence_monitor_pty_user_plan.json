@@ -2,10 +2,19 @@
   "policy": "best_effort",
   "endpoint_list": [
     {
-      "name": "pty",
+      "name": "pty_tx",
       "type": "SerialByteTransport",
       "config": {
-        "device_path": "<DEVICE>",
+        "device_path": "<DEVICE_A>",
+        "baud_rate": "<BAUD>"
+      },
+      "connect_on_create": true
+    },
+    {
+      "name": "pty_rx",
+      "type": "SerialByteTransport",
+      "config": {
+        "device_path": "<DEVICE_B>",
         "baud_rate": "<BAUD>"
       },
       "connect_on_create": true
@@ -17,7 +26,9 @@
       "type": "heartbeat_generator",
       "config": {
         "heartbeat_freq": "<FREQ>",
-        "mavlink_sysid": "99"
+        "mavlink_sysid": "99",
+        "targeting.mode": "listed",
+        "targeting.endpoints": "pty_tx"
       },
       "start_on_create": true
     },
@@ -25,7 +36,7 @@
       "name": "presence",
       "type": "presence_monitor",
       "config": {
-        "mavlink_endpoint_name": "pty"
+        "mavlink_endpoint_name": "pty_rx"
       },
       "start_on_create": true
     }
