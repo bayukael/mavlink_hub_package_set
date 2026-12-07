@@ -2,7 +2,7 @@
   "policy": "best_effort",
   "endpoint_list": [
     {
-      "name": "loopback_udp",
+      "name": "udp",
       "type": "UdpByteTransport",
       "config": {
         "local_port": "<LOCAL_PORT>",
@@ -14,15 +14,5 @@
       "connect_on_create": true
     }
   ],
-  "agent_list": [
-    {
-      "name": "heartbeat",
-      "type": "heartbeat_generator",
-      "config": {
-        "heartbeat_freq": "1",
-        "mavlink_sysid": "99"
-      },
-      "start_on_create": true
-    }
-  ]
+  "agent_list": []
 }

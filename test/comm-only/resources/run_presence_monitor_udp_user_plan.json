@@ -2,7 +2,7 @@
   "policy": "best_effort",
   "endpoint_list": [
     {
-      "name": "loopback_udp",
+      "name": "udp",
       "type": "UdpByteTransport",
       "config": {
         "local_port": "<LOCAL_PORT>",
@@ -19,7 +19,7 @@
       "name": "presence",
       "type": "presence_monitor",
       "config": {
-        "mavlink_endpoint_name": "loopback_udp"
+        "mavlink_endpoint_name": "udp"
       },
       "start_on_create": true
     }

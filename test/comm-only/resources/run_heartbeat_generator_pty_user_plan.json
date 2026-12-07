@@ -2,21 +2,22 @@
   "policy": "best_effort",
   "endpoint_list": [
     {
-      "name": "loopback_serial",
+      "name": "pty",
       "type": "SerialByteTransport",
       "config": {
         "device_path": "<DEVICE>",
-        "baud_rate": "115200"
+        "baud_rate": "<BAUD>"
       },
       "connect_on_create": true
     }
   ],
   "agent_list": [
     {
-      "name": "presence",
-      "type": "presence_monitor",
+      "name": "heartbeat",
+      "type": "heartbeat_generator",
       "config": {
-        "mavlink_endpoint_name": "loopback_serial"
+        "heartbeat_freq": "<FREQ>",
+        "mavlink_sysid": "99"
       },
       "start_on_create": true
     }

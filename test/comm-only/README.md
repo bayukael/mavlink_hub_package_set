@@ -3,85 +3,81 @@
 This `test/comm-only/` folder is the first `test/` directory in
 `mavlink_hub_package_set`. It is an **integration test** — not a detailed or
 unit test — for the **`comm-only`** bundle (`-DBUNDLE=comm-only`): it exercises
-the real `serial_byte_transport` and `udp_byte_transport` plugins moving actual
-MAVLink traffic, with `mavlink_hub_heartbeat_generator` acting as the traffic
-source and `mavlink_hub_presence_monitor` acting as the observer, all running
-together under `mavlink_hub` from one install prefix. Its scenario/tag structure
-(`[automatable]` / `[human-observed]`) mirrors the `mavlink_hub` repository's
-`docs/functional-test.md`.
+the real `serial_byte_transport` and `udp_byte_transport` plugins and the two
+MAVLink-traffic agent plugins (`mavlink_hub_heartbeat_generator`,
+`mavlink_hub_presence_monitor`) under `mavlink_hub` from one install prefix.
+Its scenario/tag structure (`[automatable]` / `[human-observed]`) mirrors the
+`mavlink_hub` repository's `docs/functional-test.md`.
 
-The scripts only **set up and run** each scenario: they create the transports'
-loopback plumbing, render the fixtures, and launch `mavlink_hub`. What needs to
-be observed lives in the mavlink_hub TUI, so a **human observes the TUI and
-verifies the expected behavior** — the scripts perform no automatic check.
+Each scenario is a **single `mavlink_hub` instance run in the FOREGROUND** so
+its TUI is observable. The scripts only **set up and run** the scenario (create
+the transport plumbing, render the fixtures, launch the hub); they start no
+background hub and perform **no automatic check**. A human observes the TUI and
+verifies the expected behavior by eye.
+
+The scenarios are deliberately **granular** — one isolated transport+agent
+configuration per script (nothing vs. `heartbeat_generator` vs.
+`presence_monitor` vs. both, each on PTY and on UDP). This lets you watch the
+TUI responsiveness and behavior of each piece alone, so you can tell whether a
+problem comes from a transport plugin, an agent, or the combination.
 
 ## Layout
 
 ```
 test/comm-only/
 ├── README.md                # this file
-├── scripts/                 # reproducible runners (one per scenario tier)
-│   ├── common.sh                      # shared helpers (fixtures resolve relative
-│   │                                  #   to the source tree, NOT the install prefix)
-│   ├── run_loopback_serial.sh         # serial over a socat virtual PTY pair (no HW)
-│   ├── run_loopback_udp.sh            # UDP over localhost, two hub instances (no HW)
-│   ├── run_real_serial.sh             # real Pixhawk over serial/USB (hardware)
-│   └── run_real_udp.sh                # UDP shared with PX4 / QGroundControl (hardware)
+├── scripts/                 # granular scenario runners (one per scenario tier)
+│   ├── common.sh            # shared helpers (socat PTY setup, fixture rendering)
+│   ├── run_nothing_pty.sh                               + user plan
+│   ├── run_nothing_udp.sh                               + user plan
+│   ├── run_heartbeat_generator_pty.sh                   + user plan
+│   ├── run_heartbeat_generator_udp.sh                   + user plan
+│   ├── run_presence_monitor_pty.sh                      + user plan
+│   ├── run_presence_monitor_udp.sh                      + user plan
+│   ├── run_heartbeat_generator_and_presence_monitor_pty.sh + user plan
+│   └── run_heartbeat_generator_and_presence_monitor_udp.sh + user plan
 └── resources/               # uninstalled SOURCE-TREE fixtures
     ├── app_config.json                # shared app config template (<PREFIX>, <PLAN>)
-    ├── user_plan_loopback_serial_sender.json
-    ├── user_plan_loopback_serial_receiver.json
-    ├── user_plan_loopback_udp_sender.json
-    ├── user_plan_loopback_udp_receiver.json
-    ├── user_plan_real_serial.json
-    └── user_plan_real_udp.json
+    └── run_*_user_plan.json           # one user plan per scenario script
 ```
 
-These fixtures live **uninstalled** in the source tree. They are separate from
-the bundle's installed top-level `resources/` (shipped to
+Every `run_*_user_plan.json` is the user plan for the matching `run_*.sh` script
+(e.g. `run_presence_monitor_pty_user_plan.json` is used by
+`run_presence_monitor_pty.sh`). The fixtures live **uninstalled** in the source
+tree, separate from the bundle's installed top-level `resources/` (shipped to
 `<prefix>/share/mavlink_hub_package_set/`): the top-level `CMakeLists.txt` only
-installs the top-level `resources/`, so test fixtures stay here and the scripts
-reference them with source-tree-relative paths (`<this script dir>/../resources/...`),
-never relative to the install prefix. This keeps the same checkout reproducible
-from any install prefix or build directory.
+installs the top-level `resources/`, so the scripts reference the test fixtures
+with source-tree-relative paths (`<this script dir>/../resources/...`), never
+relative to the install prefix.
 
 ## Intended behavior
 
-Running the two plugins together under `mavlink_hub` should behave simply:
+Each scenario brings up a `mavlink_hub` TUI whose **Agent List** and **Endpoint
+List** show what the scenario declares, and the agent **Report** column shows the
+agents' reports. The two agents behave simply:
 
-- **`mavlink_hub_heartbeat_generator`** emits MAVLink `HEARTBEAT` messages to a
-  named endpoint at a configurable rate (`heartbeat_freq`, default 1 Hz) stamped
-  with a `mavlink_sysid` (explicitly set to **99** in the loopback fixtures so the
-  expected SYS_ID is unambiguous; the real-hardware fixtures leave the generator's
-  default 255, since on real hardware the expected presence SYS_ID is the
-  autopilot's own, not the generator's).
-- **`mavlink_hub_presence_monitor`** listens on the same endpoint and reports, per
-  SYS_ID, the frequency of **every** incoming MAVLink message. Its report line is
-  `|all:<hz>|<sysid>:<hz>|...|`, e.g. `|all:1.0|99:1.0|`.
+- **`mavlink_hub_heartbeat_generator`** emits MAVLink `HEARTBEAT` messages to its
+  target endpoint at a configurable rate (`heartbeat_freq`, default 1 Hz) stamped
+  with `mavlink_sysid` (the granular plans use **99** so the expected SYS_ID is
+  unambiguous).
+- **`mavlink_hub_presence_monitor`** counts **every** inbound MAVLink message on
+  its endpoint, grouped by SYS_ID, and reports a per-SYS_ID incoming frequency as
+  `|all:<hz>|<sysid>:<hz>|...|` (e.g. `|all:1.0|99:1.0|`). In these single-hub
+  scenarios nothing sends *to* the hub, so its report is empty / `0.0` — the point
+  is that the agent loads, connects, and the TUI stays responsive.
 
-The **presence of the expected SYS_ID in the presence_monitor report is the only
-hard requirement in every tier.** Frequency is a soft observation, never a hard
-gate — a frequency deviation is recorded as a note and never fails a scenario:
-
-- **Loopback (no hardware):** we control the traffic source, so the report should
-  also show a frequency approximately equal to the configured emission rate —
-  a soft assertion within **±~15%** of `heartbeat_freq`. Note that the reading
-  can spike very high for the first seconds after connect: bytes buffered while
-  the peer was not yet connected drain as a near-simultaneous burst, and the
-  5-event sliding window divides that burst by a near-zero span. It settles to
-  the steady rate within a few seconds; judge the frequency only after it
-  settles, and record a still-abnormal value as a note.
-- **Real hardware (serial Pixhawk; UDP shared with PX4/QGC):** a real PX4 emits
-  much more than `HEARTBEAT`, so its reported frequency is an **aggregate
-  inbound** rate, not a heartbeat rate. Any frequency deviation here, and any
-  abnormal frequency on real hardware, is recorded as a **note**, not a failure.
+The **pass criteria (all `[human-observed]`)** are: the TUI opens and stays
+responsive, shows the agents/endpoints the scenario declares, and the
+`presence` agent's Report column updates without the TUI becoming sluggish. The
+heartbeat frequency is a soft observation, not a gate.
 
 ## Requirements
 
 Same as the [`comm-only` bundle](../../README.md): CMake >= 3.13, a C++17
 compiler, Ninja or Make, Git, GoogleTest, and network access to GitHub. The
-loopback serial script additionally needs **`socat`** (to create the virtual PTY
-pair). The real-hardware tiers need the physical device / peer.
+`*_pty.sh` scripts additionally need **`socat`** (to create the virtual PTY the
+serial transport opens); the `*_udp.sh` scripts need nothing extra (UDP on
+localhost). No physical hardware is required.
 
 ## Build the bundle first
 
@@ -109,86 +105,59 @@ build-comm-only/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub --help
 
 ## How to run a scenario
 
-Each runner takes `--prefix <prefix>` and `--hub <path-to-mavlink_hub>`, plus
-scenario options (see each `--help`). The runners render the `resources/`
-templates into a temporary dir, substituting the `<PREFIX>` placeholder and the
-per-role `<PLAN>` / `<DEVICE>` / port placeholders, then launch `mavlink_hub`.
-`LD_LIBRARY_PATH` is pointed at `<prefix>/lib` so the dlopen'ed plugin transports
-can resolve their dependencies.
+Every script takes `--prefix <prefix>` and `--hub <path-to-mavlink_hub>` (see
+each `--help` for scenario options such as `--baud`, `--freq`,
+`--local-port`/`--remote-port`). A script:
 
-In every scenario the **receiver** hub (the one running `presence_monitor`)
-opens in the foreground so its TUI is observable; the sender hub runs in the
-background. Observe the receiver's TUI **Agent list → Report** column for the
-`presence` agent and verify the expected behavior by eye. Ctrl-C quits and tears
-everything down.
+1. sets up its transport plumbing (for `*_pty.sh`: a socat virtual PTY pair; the
+   hub's serial endpoint opens one end — nothing listens on the other);
+2. renders `resources/app_config.json` + its `run_*_user_plan.json` into a
+   temporary dir (substituting `<PREFIX>`, `<DEVICE>`, `<BAUD>`, `<FREQ>`,
+   `<LOCAL_PORT>`, `<REMOTE_PORT>`), pointing `LD_LIBRARY_PATH` at
+   `<prefix>/lib`; and
+3. runs `mavlink_hub` in the **foreground** so its TUI is observable. Quit with
+   `Ctrl-C`; the script tears down (removes its temp dir, kills its socat).
 
-### Loopback serial (no hardware)
+For example:
 
 ```sh
-test/comm-only/scripts/run_loopback_serial.sh \
+test/comm-only/scripts/run_presence_monitor_pty.sh \
+  --prefix <prefix> --hub build-comm-only/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub
+test/comm-only/scripts/run_heartbeat_generator_and_presence_monitor_udp.sh \
   --prefix <prefix> --hub build-comm-only/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub
 ```
 
-`run_loopback_serial.sh` starts a socat virtual PTY pair, runs a **sender** hub
-(with `heartbeat_generator`) off one end in the background, and runs a
-**receiver** hub (with `presence_monitor`) off the other end in the foreground.
+## Scenarios
 
-### Loopback UDP (no hardware)
+All pass criteria are `[human-observed]`: watch the TUI and verify it opens/stays
+responsive and shows the declared agents/endpoints.
 
-```sh
-test/comm-only/scripts/run_loopback_udp.sh \
-  --prefix <prefix> --hub build-comm-only/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub
-```
+| Script | Transport | Agents in the plan | What to observe in the TUI |
+|--------|-----------|--------------------|----------------------------|
+| `run_nothing_pty.sh` | serial (socat PTY) | none | Endpoint List shows the serial endpoint connected; no Agent List entries; TUI responsive. |
+| `run_nothing_udp.sh` | UDP (localhost) | none | Endpoint List shows the UDP endpoint connected; no Agent List entries; TUI responsive. |
+| `run_heartbeat_generator_pty.sh` | serial (socat PTY) | `heartbeat_generator` | Agent List shows `heartbeat` active; TUI responsive. |
+| `run_heartbeat_generator_udp.sh` | UDP (localhost) | `heartbeat_generator` | Agent List shows `heartbeat` active; TUI responsive. |
+| `run_presence_monitor_pty.sh` | serial (socat PTY) | `presence_monitor` | Agent List shows `presence` active; its Report is empty/`0.0`; TUI responsive. |
+| `run_presence_monitor_udp.sh` | UDP (localhost) | `presence_monitor` | Agent List shows `presence` active; its Report is empty/`0.0`; TUI responsive. |
+| `run_heartbeat_generator_and_presence_monitor_pty.sh` | serial (socat PTY) | both | Both agents listed and active; TUI responsive. |
+| `run_heartbeat_generator_and_presence_monitor_udp.sh` | UDP (localhost) | both | Both agents listed and active; TUI responsive. |
 
-`run_loopback_udp.sh` runs two hub instances on localhost: a **sender** (its UDP
-endpoint sends `heartbeat_generator` traffic to `127.0.0.1:<recv-port>`) in the
-background, and a **receiver** (its UDP endpoint binds `<recv-port>` with
-`presence_monitor`) in the foreground.
-
-### Real-hardware serial (Pixhawk)
-
-```sh
-test/comm-only/scripts/run_real_serial.sh --prefix <prefix> --hub <hub> \
-  [--device /dev/ttyUSB0] [--baud 115200]
-```
-
-### Real-hardware / shared UDP (PX4 / QGC)
-
-```sh
-test/comm-only/scripts/run_real_udp.sh --prefix <prefix> --hub <hub> \
-  [--local-port 14550] [--remote-addr 127.0.0.1] [--remote-port 14540]
-```
-
-## Scenarios and pass criteria
-
-Each scenario below lists its setup and explicit pass criteria tied to
-observable `presence_monitor` reports. Every pass criterion is
-`[human-observed]`: the operator reads the receiver's TUI report (the scripts
-perform no automatic check).
-
-| Id | Tier | Transport/Peer | Setup | Pass criteria | Tag |
-|----|------|----------------|-------|---------------|-----|
-| LS | loopback | serial over socat PTY pair | `run_loopback_serial.sh` | Both hubs stay up, no crash; the receiver's `presence` report contains SYS_ID **99** (the heartbeat_generator's sysid) | [human-observed] |
-| LS | loopback | serial over socat PTY pair | " | Report frequency ≈ `heartbeat_freq` within **±~15%** — soft assertion, recorded as a note | [human-observed] |
-| LU | loopback | UDP over localhost (two hubs) | `run_loopback_udp.sh` | Both hubs stay up, no crash; the receiver's `presence` report contains SYS_ID **99** (the heartbeat_generator's sysid) | [human-observed] |
-| LU | loopback | UDP over localhost (two hubs) | " | Report frequency ≈ `heartbeat_freq` within **±~15%** — soft assertion, recorded as a note | [human-observed] |
-| RS | real HW | serial Pixhawk | `run_real_serial.sh --device <pt>` | `presence` report contains the autopilot's SYS_ID, confirmed manually via QGroundControl / MissionPlanner or another stable system | [human-observed] |
-| RU | real HW | UDP shared with PX4 / QGC | `run_real_udp.sh` | `presence` report contains the expected peer SYS_ID(s), at minimum the autopilot's SYS_ID (typically 1) | [human-observed] |
-
-Frequency notes on real hardware (RS/RU): a real PX4 emits far more than
-`HEARTBEAT`, so its reported frequency is an aggregate inbound rate, **not** the
-heartbeat rate. Record any frequency deviation, and any abnormal frequency, as a
-note; it is not a failure.
+> In these single-hub scenarios the heartbeat_generator's HEARTBEATs go out to a
+> PTY/UDP far end with no listener, so they do **not** come back to the same hub;
+> presence_monitor therefore sees no inbound traffic and reports nothing / `0.0`.
+> To observe presence_monitor actually counting the heartbeat SYS_ID you would run
+> a *second* hub on the far end (the heartbeat into presence test). These granular
+> scripts are intentionally the isolated, single-hub building blocks.
 
 ## Notes
 
 - The `app_config.json` template loads **both** agent plugins and **both**
-  transport plugins; the per-role user plans decide which endpoints/agents are
-  actually created. Loading an unused plugin is harmless.
+  transport plugins; each scenario's `run_*_user_plan.json` decides which
+  endpoints/agents are actually created. Loading an unused plugin library is
+  harmless.
 - Fixtures resolve relative to the source tree. The scripts never install
   anything and never write into the install prefix; their only byproduct is a
-  temporary dir holding the rendered configs/plans and the background sender
-  hub's log, removed on exit.
-- The default loopback heartbeat SYS_ID is **99**, chosen to be distinct from the
-  common autopilot default (1) and from the heartbeat_generator's default (255),
-  so the expected SYS_ID in the pass criteria is unambiguous.
+  temporary dir holding the rendered configs/plans, removed on exit.
+- The heartbeat SYS_ID in the plans is **99**, chosen to be distinct from the
+  common autopilot default (1) and the heartbeat_generator's default (255).

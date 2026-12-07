@@ -99,29 +99,16 @@ mhp_write_app_config() {
     "PLAN=$plan_path"
 }
 
-# Launch one mavlink_hub instance in the foreground (its TUI is observable) with
-# the given rendered plan. Set MHP_APP_BACKGROUND=1 to run it in the background
-# instead (its TUI is not observed). Prints instructions as it goes.
-# mhp_launch_hub "role label" <rendered-plan-path>
+# Launch one mavlink_hub instance in the FOREGROUND with the given rendered plan,
+# pointing LD_LIBRARY_PATH at <prefix>/lib. Prints instructions as it goes.
+# mhp_launch_hub "label" <rendered-plan-path>
 mhp_launch_hub() {
   local label="$1"
   local plan_path="$2"
-  local log
-  mhp_init_tmpdir
-  log="$MHP_TEST_TMPDIR/$label.log"
   mhp_write_app_config "$plan_path"
   echo "  * [$label] rendering app config -> $MHP_APP_CONFIG"
-
-  if [ -n "${MHP_APP_BACKGROUND:-}" ]; then
-    echo "  * [$label] launching mavlink_hub in the background (sending role)."
-    env "LD_LIBRARY_PATH=$PREFIX/lib" "$HUB" -c "$MHP_APP_CONFIG" >"$log" 2>&1 &
-    MHP_HUB_PID=$!
-    echo "  * [$label] pid $MHP_HUB_PID (log: $log)"
-  else
-    echo "  * [$label] launching mavlink_hub in the foreground (observing role)."
-    echo "  * [$label] Ctrl-C in this terminal to stop everything when done."
-    env "LD_LIBRARY_PATH=$PREFIX/lib" "$HUB" -c "$MHP_APP_CONFIG"
-  fi
+  echo "  * [$label] Ctrl-C in this terminal to stop when done."
+  env "LD_LIBRARY_PATH=$PREFIX/lib" "$HUB" -c "$MHP_APP_CONFIG"
 }
 
 # Wait until a regular path / symlink exists, up to N seconds. Used to wait for
@@ -141,3 +128,41 @@ wait_for_path() {
   done
   return 0
 }
+
+# ---------------------------------------------------------------- granular run
+# Helpers used by the granular scenario scripts (run_*.sh). Each scenario is a
+# single mavlink_hub instance run in the FOREGROUND so its TUI is observable; the
+# scripts do not start background hubs and perform no automatic check.
+
+# Start a socat virtual PTY pair and point the caller at link end A (the PTY the
+# hub's serial transport will open). Sets the global SOCAT_PID for teardown.
+# mhp_setup_pty <link-a-path> <link-b-path>
+mhp_setup_pty() {
+  local link_a="$1"
+  local link_b="$2"
+  socat pty,raw,echo=0,link="$link_a" "pty,raw,echo=0,link=$link_b" &
+  SOCAT_PID=$!
+  wait_for_path "$link_a" || true
+  wait_for_path "$link_b" || true
+  if [ ! -e "$link_a" ] || [ ! -e "$link_b" ]; then
+    echo "ERROR: socat PTY links did not appear." >&2
+    return 1
+  fi
+}
+
+# Render one user-plan resource into the temp dir and run the hub in the
+# FOREGROUND with it (so the TUI is observable). PREFIX must be set.
+# The rendered app config points path_to_startup_user_plan at the rendered plan.
+# mhp_run <plan-resource> [KEY=value...]
+mhp_run() {
+  local plan_res="$1"; shift
+  local tmpdir plan
+  mhp_init_tmpdir
+  tmpdir="$MHP_TEST_TMPDIR"
+  plan="$tmpdir/user_plan.json"
+  mhp_render_template "$MHP_TEST_RESOURCES_DIR/$plan_res" "$plan" "$@"
+  echo "== Running scenario: $plan_res =="
+  echo "  Observe the mavlink_hub TUI below and verify the expected behavior by eye."
+  mhp_launch_hub "${plan_res%.json}" "$plan"
+}
+

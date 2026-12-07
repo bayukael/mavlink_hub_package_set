@@ -25,7 +25,7 @@ mavlink_hub_package_set/
 ├── test/
 │   └── comm-only/          # integration test for the comm-only bundle
 │       ├── README.md       # scenario/tag reference + how to run
-│       ├── scripts/        # reproducible runners (loopback + real-hardware tiers)
+│       ├── scripts/        # granular single-hub scenario runners (PTY & UDP)
 │       └── resources/      # source-tree app-config + user-plan fixtures
 └── README.md
 ```
@@ -147,9 +147,10 @@ cmake --install build-comm-only
 
 The `mavlink_hub` executable is produced in the bundle's build tree and run from
 there. The integration test in `test/comm-only/` runs it against the real
-transports/agents — a hardware-free loopback tier (serial via socat, UDP over
-localhost) and a documented real-hardware tier. See
-`test/comm-only/README.md` for the full scenario/tag reference and how to run it.
+transports/agents as granular, single-hub, hardware-free scenarios — one per
+transport/agent combination (PTY and UDP) — each run in the foreground so the TUI
+is observable. See `test/comm-only/README.md` for the full scenario table and
+how to run it.
 
 ### What the `px4_hitl` bundle builds
 
