@@ -1,0 +1,15 @@
+{
+  "policy": "best_effort",
+  "endpoint_list": [
+    {
+      "name": "pty",
+      "type": "SerialByteTransport",
+      "config": {
+        "device_path": "<DEVICE>",
+        "baud_rate": "<BAUD>"
+      },
+      "connect_on_create": true
+    }
+  ],
+  "agent_list": []
+}

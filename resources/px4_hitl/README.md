@@ -15,6 +15,7 @@ all together into one install prefix:
 | `serial_byte_transport` | `byte_transport` over serial/USB (PX4 HITL link) | transport plugin |
 | `mavlink_hub_heartbeat_generator` | periodically emits MAVLink `HEARTBEAT` | agent plugin |
 | `mavlink_hub_gz_agent` | bridges the autopilot's MAVLink to Gazebo | agent plugin |
+| `mavlink_hub_presence_monitor` | reports per-SYS_ID incoming frequency | agent plugin |
 | `mavlink_hub` | the runnable hub application | app |
 
 It is distinct from the minimal `mavlink_hub` bundle (`bundles/minimal.cmake`),
@@ -46,7 +47,8 @@ cmake --install build-px4-hitl
 The bundle builds in dependency order and installs everything into `<prefix>`.
 The transport libraries (`libpendarlab-serial_byte_transport.so`,
 `libpendarlab-udp_byte_transport.so`) and the agent plugins
-(`libmavlink_hub_heartbeat_generator.so`, `libmavlink_hub_gz_agent.so`) all land
+(`libmavlink_hub_heartbeat_generator.so`, `libmavlink_hub_gz_agent.so`,
+`libmavlink_hub_presence_monitor.so`) all land
 in `<prefix>/lib/`. The `mavlink_hub` executable is **not** installed (its repo
 defines no install rules); it is produced in the bundle's build tree and run from
 there:
@@ -66,7 +68,7 @@ build-px4-hitl/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub --help
        > app_config.json
    ```
 
-   The `app_config.json` already loads all four bundled plugins (the two agent
+   The `app_config.json` already loads all five bundled plugins (the three agent
    plugins and the two transport plugins) and points
    `path_to_startup_user_plan` at `user_plan_udp.json`, applying it on startup.
    To run the serial/USB path instead, point `path_to_startup_user_plan` at
@@ -82,7 +84,7 @@ build-px4-hitl/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub --help
      -c app_config.json
    ```
 
-   On startup `mavlink_hub` loads the four plugin libraries and applies the
+   On startup `mavlink_hub` loads the five plugin libraries and applies the
    startup UserPlan, which brings up the declared MAVLink endpoints and agents.
 
 ## What the UserPlan examples declare

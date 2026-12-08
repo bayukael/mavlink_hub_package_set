@@ -9,6 +9,11 @@
       "name": "gz_agent",
       "path": "<PREFIX>/lib/libmavlink_hub_gz_agent.so",
       "sym": "getGzAgentDefinition"
+    },
+    {
+      "name": "presence_monitor",
+      "path": "<PREFIX>/lib/libmavlink_hub_presence_monitor.so",
+      "sym": "getPresenceMonitorAgentDefinition"
     }
   ],
   "transport_lib_list": [

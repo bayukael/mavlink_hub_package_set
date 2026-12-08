@@ -1,0 +1,28 @@
+{
+  "agent_lib_list": [
+    {
+      "name": "heartbeat_generator",
+      "path": "<PREFIX>/lib/libmavlink_hub_heartbeat_generator.so",
+      "sym": "getHeartbeatAgentDefinition"
+    },
+    {
+      "name": "presence_monitor",
+      "path": "<PREFIX>/lib/libmavlink_hub_presence_monitor.so",
+      "sym": "getPresenceMonitorAgentDefinition"
+    }
+  ],
+  "transport_lib_list": [
+    {
+      "name": "SerialByteTransport",
+      "path": "<PREFIX>/lib/libpendarlab-serial_byte_transport.so",
+      "sym": "getSerialByteTransportDefinition"
+    },
+    {
+      "name": "UdpByteTransport",
+      "path": "<PREFIX>/lib/libpendarlab-udp_byte_transport.so",
+      "sym": "getUdpByteTransportDefinition"
+    }
+  ],
+  "path_to_startup_user_plan": "<PLAN>",
+  "apply_user_plan_on_startup": true
+}
