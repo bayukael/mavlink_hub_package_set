@@ -47,7 +47,9 @@ add_mhp_dependency(serial_device
 # it to the public HTTPS URL so the bundle can be fetched and built anonymously.
 add_mhp_dependency(mavlink_endpoint
     GIT_REPOSITORY https://github.com/bayukael/mavlink_endpoint.git
-    GIT_TAG main
+    # Pinned to the MHS-18 fix that makes removeListener() wait for in-flight
+    # listener callbacks, removing the presence_monitor teardown crash.
+    GIT_TAG 677776dd332327a4bfb8ce11c0bc350ae0496c63
     DEPENDS byte_transport
     INIT_SUBMODULES "external/mavlink:https://github.com/mavlink/c_library_v2.git"
 )
