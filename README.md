@@ -96,52 +96,57 @@ Gazebo/serial piece (`mavlink_hub_gz_agent`, `serial_byte_transport`,
 
 ### What the `minimal` bundle builds
 
-The `minimal` bundle is the runnable minimal mavlink_hub. It builds the three
-`deps` components (byte_transport, mavlink_endpoint, mavlink_hub_sdk) and then
-the `mavlink_hub` app itself on top of them, in dependency order:
+The `minimal` bundle is a runnable minimal `mavlink_hub` with no plugins and no
+Gazebo/serial pieces. Building and installing it gives you:
 
-1. **byte_transport** — `PendarlabByteTransport` (target `pendarlab::ByteTransport`)
-2. **mavlink_endpoint** — `PendarlabMavlinkEndpoint` (target `pendarlab::MavlinkEndpoint`)
-3. **mavlink_hub_sdk** — `PendarlabMavlinkHubSdk` (target `pendarlab::MavlinkHubSdk`)
-4. **mavlink_hub** — the runnable CLI application (`mavlink_hub` executable)
+- the bundle's packages (headers, libraries, and CMake package configs) under the
+  install prefix, for building other projects against them; and
+- a **self-contained, relocatable runtime package** at
+  `<prefix>/package/minimal/` that you can copy or move anywhere and run in
+  place:
 
-The `mavlink_hub` dependency is configured as an ExternalProject against the
-same shared install prefix, so it discovers the three dependencies through
-`CMAKE_PREFIX_PATH`; it installs `bin/mavlink_hub` and its internal
-`libpendarlab-mavlink_hub_*.so*` libraries into that prefix. Build and install
-it with:
+  ```text
+  <prefix>/package/minimal/
+  ├── mavlink_hub             launcher (run this)
+  ├── bin/mavlink_hub         the hub executable
+  ├── lib/                    the hub's runtime libraries
+  ├── plugins/                empty for the minimal bundle
+  ├── config/default.json     default app config
+  ├── user-plan/default.json  default user plan
+  └── README.md
+  ```
+
+  The package contains only what running the hub needs: the binary, its runtime
+  libraries (with their versioned sonames and unversioned symlinks), the default
+  config and user plan, an empty `plugins/`, the launcher, and a README. It has
+  no headers, CMake package configs, static libraries, test/mock libraries, or
+  example resources. See
+  [`resources/minimal/README.md`](resources/minimal/README.md) for the full
+  package documentation.
+
+#### How to build
+
+Set these cache variables when you configure the bundle:
+
+- `CMAKE_INSTALL_PREFIX=<prefix>` — where the bundle installs its packages and
+  where the runtime package is assembled from. Required.
+- `MHP_PACKAGE_DIR=<dir>` — where the runtime package is written. Optional;
+  defaults to `<prefix>/package/minimal/`.
 
 ```sh
-cmake -S . -B build-minimal -DBUNDLE=minimal -DCMAKE_INSTALL_PREFIX=<prefix>
+cmake -S . -B build-minimal \
+  -DBUNDLE=minimal \
+  -DCMAKE_INSTALL_PREFIX=<prefix> \
+  -DMHP_PACKAGE_DIR=<dir>
 cmake --build build-minimal -j8
 cmake --install build-minimal
 ```
 
-`cmake --install` also assembles a **self-contained, relocatable runtime
-package** from the prefix, in `<prefix>/package/minimal/` by default (choose
-another directory with `-DMHP_PACKAGE_DIR=<dir>`):
+Drop the `-DMHP_PACKAGE_DIR=<dir>` line to use the default location.
+`cmake --install` assembles the runtime package, clearing and regenerating it, so
+re-running install is safe and idempotent.
 
-```text
-<prefix>/package/minimal/
-├── mavlink_hub             launcher (run this)
-├── bin/mavlink_hub         the hub executable
-├── lib/                    the hub's runtime libraries
-├── plugins/                empty for the minimal bundle
-├── config/default.json     default app config
-├── user-plan/default.json  default user plan
-└── README.md
-```
-
-`lib/` carries the internal `libpendarlab-mavlink_hub_*.so*` libraries and the
-runtime libraries `libmavlink_hub_sdk.so*`, `libpendarlab-mavlink_endpoint.so*`,
-and `libpendarlab-byte_transport.so*`, with their versioned sonames and
-unversioned symlinks. The package copies an explicit allowlist of libraries, not
-`<prefix>/lib/*`, so a prefix shared with another bundle does not leak that
-bundle's plugins into the package. The prefix keeps its development content
-(headers, `lib/cmake/` package configs, dependency libraries); the package
-excludes it, along with static libraries, test/mock libraries, and `share/`.
-
-Run the package in place:
+#### How to run the package
 
 ```sh
 cd <prefix>/package/minimal
@@ -155,15 +160,8 @@ The launcher derives the package root from its own path, runs the hub with the
 package root as its working directory, sets `LD_LIBRARY_PATH` to the package's
 `lib/` (and `plugins/`), and execs the binary. It therefore works from any
 working directory and after the directory is copied or moved. `--config` (also
-`-c` and `--config=`) selects a config under `config/`: the `.json` suffix is
-optional, `..` is rejected, and an absolute path is used as-is. See
-[`resources/minimal/README.md`](resources/minimal/README.md) for the full package
-documentation.
-
-Like the `deps` bundle, it is deliberately minimal: it does **not** build any
-plugin (heartbeat generator, UDP transport) nor any Gazebo/serial piece
-(`mavlink_hub_gz_agent`, `serial_byte_transport`, `serial_device`). Those belong
-to the PX4 HITL plugin bundle.
+`-c` and `--config=`) selects another config under `config/`: the `.json` suffix
+is optional, `..` is rejected, and an absolute path is used as-is.
 
 ### What the `comm-only` bundle builds
 
