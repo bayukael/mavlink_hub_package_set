@@ -1,0 +1,135 @@
+#!/bin/sh
+#
+# mavlink_hub launcher for the self-contained minimal-bundle runtime package.
+#
+# The package is relocatable: the package root is derived from this launcher's
+# own path, so the launcher works from any working directory and after the
+# package directory is copied or moved. It runs the hub with the package root as
+# its working directory, points the runtime loader at the package's lib/ (and
+# plugins/), and execs the real binary so signals and exit codes pass through.
+#
+# Usage:
+#   ./mavlink_hub                    # use config/default.json
+#   ./mavlink_hub --config <ref>     # use another config under config/
+#   ./mavlink_hub --help             # show this help
+
+set -eu
+
+PROG=$(basename "$0")
+
+# Resolve this script's own path (following symlinks) and derive the package
+# root from it, so the launcher does not depend on the caller's directory. When
+# the launcher is invoked through PATH ($0 has no slash), look it up first.
+case "$0" in
+  */*) self=$0 ;;
+  *) self=$(command -v "$0" 2>/dev/null || printf '%s' "$0") ;;
+esac
+self=$(readlink -f "$self")
+ROOT=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P)
+
+# Print the config names available in <root>/config (without the .json suffix).
+available_configs() {
+  found=""
+  for cfg in "$ROOT"/config/*.json; do
+    [ -f "$cfg" ] || continue
+    name=$(basename "$cfg")
+    printf '  %s\n' "${name%.json}"
+    found=1
+  done
+  if [ -z "$found" ]; then
+    printf '  (none)\n'
+  fi
+}
+
+usage() {
+  cat <<EOF
+Usage: $PROG [--config <ref> | -c <ref> | --config=<ref>]
+       $PROG --help
+
+Run the bundled mavlink_hub. With no arguments it uses config/default.json.
+
+Options:
+  -c <ref>, --config <ref>
+                Run with another config file instead of config/default.json.
+                The ".json" suffix is optional. A relative <ref> is resolved
+                under this package's config/ directory and must not escape it
+                (".." is rejected); an absolute <ref> is used as-is.
+  -h, --help    Show this help and exit without starting the hub.
+
+Configs available in config/:
+EOF
+  available_configs
+}
+
+config_ref=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    -c|--config)
+      if [ $# -lt 2 ]; then
+        printf '%s: option %s requires an argument\n' "$PROG" "$1" >&2
+        exit 2
+      fi
+      config_ref=$2
+      shift 2
+      ;;
+    --config=*)
+      config_ref=${1#--config=}
+      shift
+      ;;
+    *)
+      printf '%s: unexpected argument: %s\n' "$PROG" "$1" >&2
+      printf "Try '%s --help'.\n" "$PROG" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [ -z "$config_ref" ]; then
+  config_path="$ROOT/config/default.json"
+else
+  case "$config_ref" in
+    /*)
+      # Absolute references are used as-is.
+      config_path=$config_ref
+      ;;
+    *)
+      # Relative references live under config/ and may not escape it.
+      case "/$config_ref/" in
+        */../*)
+          printf "%s: config reference '%s' escapes config/\n" "$PROG" "$config_ref" >&2
+          exit 2
+          ;;
+      esac
+      case "$config_ref" in
+        *.json) config_path="$ROOT/config/$config_ref" ;;
+        *) config_path="$ROOT/config/$config_ref.json" ;;
+      esac
+      ;;
+  esac
+fi
+
+if [ ! -f "$config_path" ]; then
+  printf '%s: config file not found: %s\n' "$PROG" "$config_path" >&2
+  exit 1
+fi
+
+# Make the package's own libraries (and plugins, when the directory is present)
+# resolvable without any caller-side setup.
+lib_path="$ROOT/lib"
+if [ -d "$ROOT/plugins" ]; then
+  lib_path="$lib_path:$ROOT/plugins"
+fi
+if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+  lib_path="$lib_path:$LD_LIBRARY_PATH"
+fi
+
+# The hub resolves the relative paths inside a config (e.g. the startup user
+# plan) against its working directory, so run it from the package root and pass
+# an absolute config path.
+cd "$ROOT"
+export LD_LIBRARY_PATH="$lib_path"
+exec "$ROOT/bin/mavlink_hub" -c "$config_path"

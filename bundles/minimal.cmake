@@ -4,7 +4,9 @@
 #     byte_transport -> mavlink_endpoint -> mavlink_hub_sdk -> mavlink_hub
 # and builds them together, in dependency order, into the bundle's single
 # install prefix. The result is a runnable, minimal mavlink_hub built entirely
-# from mavlink_hub_package_set.
+# from mavlink_hub_package_set, and `cmake --install` also produces a
+# self-contained runtime package under <prefix>/package/minimal/ that can be
+# copied and run in place.
 #
 # This bundle is deliberately minimal: it contains no plugins (heartbeat
 # generator / UDP transport) and no Gazebo / serial pieces (gz_agent,
@@ -41,12 +43,12 @@ add_mhp_dependency(mavlink_hub_sdk
 # dependencies above through the shared install prefix (CMAKE_PREFIX_PATH), and
 # builds the mavlink_hub executable via its activated main target. Its CLI11,
 # FTXUI and jsoncons dependencies are vendored inside the repository, so no
-# separate submodule handling is needed. The repository's CMakeLists.txt defines
-# no install rules, so we disable the ExternalProject install step; the runnable
-# executable is produced in the bundle's build tree and run from there.
+# separate submodule handling is needed. The repository installs the hub
+# executable and its internal libraries into the shared prefix; the top-level
+# CMakeLists.txt then turns that install into the relocatable runtime package
+# under <prefix>/package/minimal/ (see cmake/make_minimal_package.cmake).
 add_mhp_dependency(mavlink_hub
     GIT_REPOSITORY https://github.com/bayukael/mavlink_hub.git
     GIT_TAG main
     DEPENDS mavlink_hub_sdk
-    SKIP_INSTALL
 )

@@ -20,7 +20,10 @@ mavlink_hub_package_set/
 │   └── common/             # helpers shared by bundles
 │       ├── MakeDependency.cmake    # wraps a repo as an ExternalProject
 │       └── init_submodules.cmake   # best-effort submodule init (HTTPS override)
+├── cmake/
+│   └── make_minimal_package.cmake  # assembles the minimal-bundle runtime package
 ├── resources/
+│   ├── minimal/            # default app config + user plan, launcher, package README
 │   └── px4_hitl/           # example UserPlan docs + app config for the PX4 HITL bundle
 ├── test/
 │   └── comm-only/          # integration test for the comm-only bundle
@@ -30,12 +33,16 @@ mavlink_hub_package_set/
 └── README.md
 ```
 
+Each bundle's example resources are installed only for that bundle, under
+`<prefix>/share/mavlink_hub_package_set/<bundle>/`; a bundle without a
+`resources/<bundle>/` directory ships no examples.
+
 ## Available bundles
 
 | Bundle | Contents | Notes |
 | ------ | -------- | ----- |
 | `deps` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk` | Dependency-only. No plugins, no Gazebo/serial pieces, no runnable app. |
-| `minimal` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk`, `mavlink_hub` | Runs the minimal `mavlink_hub` app. No plugins, no Gazebo/serial pieces. |
+| `minimal` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk`, `mavlink_hub` | The runnable minimal `mavlink_hub` app (installed) plus a relocatable runtime package under `<prefix>/package/minimal/`. No plugins, no Gazebo/serial pieces. |
 | `comm-only` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_presence_monitor` | The **communications-only** bundle: the runnable `mavlink_hub` plus the real serial/UDP transports and the two MAVLink-traffic agent plugins, **Gazebo-free** (no `mavlink_hub_gz_agent`). The vehicle for the `test/comm-only/` integration test. |
 | `px4_hitl` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_gz_agent`, `mavlink_hub_presence_monitor` | The complete MAVLink/Gazebo bridge for PX4 HITL: everything `comm-only` ships plus the `gz_agent` and the Gazebo pieces. It also carries the `presence_monitor`, so it stays in lockstep with `comm-only`. Requires the Gazebo Garden system packages to build `mavlink_hub_gz_agent`. |
 
@@ -100,18 +107,58 @@ the `mavlink_hub` app itself on top of them, in dependency order:
 
 The `mavlink_hub` dependency is configured as an ExternalProject against the
 same shared install prefix, so it discovers the three dependencies through
-`CMAKE_PREFIX_PATH`. Build it with:
+`CMAKE_PREFIX_PATH`; it installs `bin/mavlink_hub` and its internal
+`libpendarlab-mavlink_hub_*.so*` libraries into that prefix. Build and install
+it with:
 
 ```sh
 cmake -S . -B build-minimal -DBUNDLE=minimal -DCMAKE_INSTALL_PREFIX=<prefix>
 cmake --build build-minimal -j8
+cmake --install build-minimal
 ```
 
-The `mavlink_hub` executable is produced in the bundle's build tree at
-`build-minimal/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub`; the
-executable already carries an `$ORIGIN`/`<prefix>/lib` RUNPATH, so it runs
-directly, e.g. `build-minimal/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub
---help`.
+`cmake --install` also assembles a **self-contained, relocatable runtime
+package** from the prefix, in `<prefix>/package/minimal/` by default (choose
+another directory with `-DMHP_PACKAGE_DIR=<dir>`):
+
+```text
+<prefix>/package/minimal/
+├── mavlink_hub             launcher (run this)
+├── bin/mavlink_hub         the hub executable
+├── lib/                    the hub's runtime libraries
+├── plugins/                empty for the minimal bundle
+├── config/default.json     default app config
+├── user-plan/default.json  default user plan
+└── README.md
+```
+
+`lib/` carries the internal `libpendarlab-mavlink_hub_*.so*` libraries and the
+runtime libraries `libmavlink_hub_sdk.so*`, `libpendarlab-mavlink_endpoint.so*`,
+and `libpendarlab-byte_transport.so*`, with their versioned sonames and
+unversioned symlinks. The package copies an explicit allowlist of libraries, not
+`<prefix>/lib/*`, so a prefix shared with another bundle does not leak that
+bundle's plugins into the package. The prefix keeps its development content
+(headers, `lib/cmake/` package configs, dependency libraries); the package
+excludes it, along with static libraries, test/mock libraries, and `share/`.
+
+Run the package in place:
+
+```sh
+cd <prefix>/package/minimal
+./mavlink_hub                     # config/default.json
+./mavlink_hub --config other      # config/other.json (.json optional)
+./mavlink_hub --config /abs/cfg.json
+./mavlink_hub --help
+```
+
+The launcher derives the package root from its own path, runs the hub with the
+package root as its working directory, sets `LD_LIBRARY_PATH` to the package's
+`lib/` (and `plugins/`), and execs the binary. It therefore works from any
+working directory and after the directory is copied or moved. `--config` (also
+`-c` and `--config=`) selects a config under `config/`: the `.json` suffix is
+optional, `..` is rejected, and an absolute path is used as-is. See
+[`resources/minimal/README.md`](resources/minimal/README.md) for the full package
+documentation.
 
 Like the `deps` bundle, it is deliberately minimal: it does **not** build any
 plugin (heartbeat generator, UDP transport) nor any Gazebo/serial piece
@@ -178,10 +225,11 @@ cmake --build build-px4-hitl -j8
 cmake --install build-px4-hitl
 ```
 
-The `mavlink_hub` executable is produced in the bundle's build tree (its repo has
-no install rules) and runs from there. See `resources/px4_hitl/README.md` for the
-full run instructions, the example UserPlan documents (UDP and serial/USB PX4 HITL
-paths), and the app config that loads all the bundled plugins.
+The `mavlink_hub` executable is produced in the bundle's build tree (this bundle
+still skips the hub's install step) and runs from there. See
+`resources/px4_hitl/README.md` for the full run instructions, the example
+UserPlan documents (UDP and serial/USB PX4 HITL paths), and the app config that
+loads all the bundled plugins.
 
 ## Bundle mechanism
 
@@ -224,8 +272,9 @@ define no `install()` rules): pass `INSTALL_COPY <rel-file...>` to
 into `<prefix>/lib` (e.g. `INSTALL_COPY libmavlink_hub_gz_agent.so`); skip the
 install step entirely with `SKIP_INSTALL` for runnable executables that run from
 their build tree. If the bundle ships example UserPlan documents or an app config,
-place them under `resources/` — the top-level `CMakeLists.txt` installs that whole
-directory into `<prefix>/share/mavlink_hub_package_set/`.
+place them under `resources/<bundle>/` — the top-level `CMakeLists.txt` installs
+only the selected bundle's resources into
+`<prefix>/share/mavlink_hub_package_set/<bundle>/`.
 
 Example skeleton:
 
