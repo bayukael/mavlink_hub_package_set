@@ -21,10 +21,13 @@ mavlink_hub_package_set/
 │       ├── MakeDependency.cmake    # wraps a repo as an ExternalProject
 │       └── init_submodules.cmake   # best-effort submodule init (HTTPS override)
 ├── cmake/
-│   └── make_minimal_package.cmake  # assembles the minimal-bundle runtime package
+│   ├── make_runtime_package.cmake  # the one engine that assembles a bundle's package
+│   └── packages/
+│       ├── minimal.cmake   # package manifest of the minimal bundle
+│       └── px4_hitl_gz.cmake  # package manifest of the PX4 HITL bundle
 ├── resources/
 │   ├── minimal/            # default app config + user plan, launcher, package README
-│   └── px4_hitl_gz/        # example UserPlan docs + app config for the PX4 HITL bundle
+│   └── px4_hitl_gz/        # config/user-plan templates, launcher, package README
 ├── test/
 │   └── comm-only/          # integration test for the comm-only bundle
 │       ├── README.md       # scenario/tag reference + how to run
@@ -35,7 +38,9 @@ mavlink_hub_package_set/
 
 Each bundle's example resources are installed only for that bundle, under
 `<prefix>/share/mavlink_hub_package_set/<bundle>/`; a bundle without a
-`resources/<bundle>/` directory ships no examples.
+`resources/<bundle>/` directory ships no examples. Bundles that ship a
+self-contained runtime package describe it in `cmake/packages/<bundle>.cmake`, and
+the package replaces the example resources for those bundles.
 
 ## Available bundles
 
@@ -44,7 +49,7 @@ Each bundle's example resources are installed only for that bundle, under
 | `deps` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk` | Dependency-only. No plugins, no Gazebo/serial pieces, no runnable app. |
 | `minimal` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk`, `mavlink_hub` | The runnable minimal `mavlink_hub` app (installed) plus a relocatable runtime package under `<prefix>/package/minimal/`. No plugins, no Gazebo/serial pieces. |
 | `comm-only` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_presence_monitor` | The **communications-only** bundle: the runnable `mavlink_hub` plus the real serial/UDP transports and the two MAVLink-traffic agent plugins, **Gazebo-free** (no `mavlink_hub_gz_agent`). The vehicle for the `test/comm-only/` integration test. |
-| `px4_hitl_gz` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_gz_agent`, `mavlink_hub_presence_monitor` | The complete MAVLink/Gazebo bridge for PX4 HITL: everything `comm-only` ships plus the `gz_agent` and the Gazebo pieces. It also carries the `presence_monitor`, so it stays in lockstep with `comm-only`. Requires the Gazebo Garden system packages to build `mavlink_hub_gz_agent`. |
+| `px4_hitl_gz` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_gz_agent`, `mavlink_hub_presence_monitor` | The complete MAVLink/Gazebo bridge for PX4 HITL: everything `comm-only` ships plus the `gz_agent` and the Gazebo pieces, plus a relocatable runtime package under `<prefix>/package/px4_hitl_gz/` that carries the hub, all five plugins, one config per HITL link (serial and UDP) and a launcher. It also carries the `presence_monitor`, so it stays in lockstep with `comm-only`. Requires the Gazebo Harmonic-era system packages to build `mavlink_hub_gz_agent`. |
 
 ## Requirements
 
@@ -54,6 +59,10 @@ Each bundle's example resources are installed only for that bundle, under
 - GoogleTest (`find_package(GTest CONFIG REQUIRED)` is used by the
   dependencies; on Debian/Ubuntu install the `libgtest-dev` package, providing
   `/usr/lib/x86_64-linux-gnu/cmake/GTest`)
+- For `-DBUNDLE=px4_hitl_gz` only: the Gazebo Harmonic-era system packages that
+  `mavlink_hub_gz_agent` finds with `find_package` — `gz-cmake3`, `gz-msgs10`,
+  `gz-transport13` and `sdformat14` — plus `gz-sim8` on the machine that runs the
+  package
 - Network access to GitHub (repos are cloned at configure time)
 
 ## Building a bundle
@@ -209,25 +218,72 @@ Gazebo/serial pieces:
 4. **mavlink_hub_sdk** — `PendarlabMavlinkHubSdk` (target `pendarlab::MavlinkHubSdk`)
 5. **udp_byte_transport** — `PendarlabUdpByteTransport` (target `pendarlab::UdpByteTransport`)
 6. **serial_byte_transport** — `PendarlabSerialByteTransport` (target `pendarlab::SerialByteTransport`)
-7. **mavlink_hub** — the runnable CLI application (`mavlink_hub` executable)
+7. **mavlink_hub** — the runnable CLI application (`mavlink_hub` executable, installed)
 8. **mavlink_hub_heartbeat_generator** — the `heartbeat_generator` agent plugin (`libmavlink_hub_heartbeat_generator.so`)
 9. **mavlink_hub_gz_agent** — the `gz_agent` agent plugin (`libmavlink_hub_gz_agent.so`)
 10. **mavlink_hub_presence_monitor** — the `presence_monitor` agent plugin (`libmavlink_hub_presence_monitor.so`)
 
-The transport libraries and agent plugins are all installed into `<prefix>/lib`,
-so `mavlink_hub`'s runtime loader (`dlopen`) can find them; shipped `resources/px4_hitl_gz/app_config.json` loads all five. Build it with:
+The transport libraries and agent plugins are installed into `<prefix>/lib`, and
+`cmake --install` assembles the bundle's **self-contained, relocatable runtime
+package** at `<prefix>/package/px4_hitl_gz/` from them:
+
+```text
+<prefix>/package/px4_hitl_gz/
+├── mavlink_hub             launcher (run this)
+├── bin/mavlink_hub         the hub executable
+├── lib/                    the hub's runtime libraries
+├── plugins/                the three agent plugins and the two transports
+├── config/default.json     default app config — applies user-plan/serial.json
+├── config/udp.json         the same for user-plan/udp.json
+├── user-plan/serial.json   PX4 HITL over serial/USB
+├── user-plan/udp.json      PX4 HITL over UDP
+└── README.md
+```
+
+The configs and user plans are generated at install time from the templates in
+`resources/px4_hitl_gz/`: they refer to `plugins/` and `user-plan/` relative to
+the package root and contain no `<PREFIX>` placeholder and no absolute path, so
+nothing has to be substituted by hand. The example resources this bundle used to
+install under `<prefix>/share/mavlink_hub_package_set/px4_hitl_gz/` are gone; the
+package replaces them.
+
+#### How to build
 
 ```sh
-cmake -S . -B build-px4-hitl-gz -DBUNDLE=px4_hitl_gz -DCMAKE_INSTALL_PREFIX=<prefix>
+cmake -S . -B build-px4-hitl-gz \
+  -DBUNDLE=px4_hitl_gz \
+  -DCMAKE_INSTALL_PREFIX=<prefix>
 cmake --build build-px4-hitl-gz -j8
 cmake --install build-px4-hitl-gz
 ```
 
-The `mavlink_hub` executable is produced in the bundle's build tree (this bundle
-still skips the hub's install step) and runs from there. See
-`resources/px4_hitl_gz/README.md` for the full run instructions, the example
-UserPlan documents (UDP and serial/USB PX4 HITL paths), and the app config that
-loads all the bundled plugins.
+`CMAKE_INSTALL_PREFIX` is required. `MHP_PACKAGE_DIR=<dir>` is optional and
+defaults to `<prefix>/package/px4_hitl_gz/`. `cmake --install` clears and
+regenerates the package, so re-running install is safe and idempotent, and it
+refuses to build the package in `/`, in the install prefix itself, or in a parent
+of the prefix.
+
+The prefix keeps its development content (headers, libraries, `lib/cmake/`
+package configs), so downstream CMake projects can still consume the bundle.
+
+#### How to run the package
+
+```sh
+cd <prefix>/package/px4_hitl_gz
+./mavlink_hub                     # config/default.json, applies the serial plan
+./mavlink_hub --config udp        # config/udp.json, applies the UDP plan
+./mavlink_hub --help              # usage + the configs in config/
+```
+
+The launcher derives the package root from its own path, runs the hub with the
+package root as its working directory, prepends the package's `lib/` and
+`plugins/` to `LD_LIBRARY_PATH`, roots `GZ_PLUGIN_PATH` and `GZ_SIM_RESOURCE_PATH`
+inside the package, and execs the binary, so it works from any working directory
+and after the directory is copied or moved. See
+[`resources/px4_hitl_gz/README.md`](resources/px4_hitl_gz/README.md) for the
+package documentation: layout, config selection, the plans, how to add plugins or
+configs, relocation, the Gazebo Harmonic runtime requirement and the serial-link
+bandwidth caveat.
 
 ## Bundle mechanism
 
@@ -273,6 +329,28 @@ their build tree. If the bundle ships example UserPlan documents or an app confi
 place them under `resources/<bundle>/` — the top-level `CMakeLists.txt` installs
 only the selected bundle's resources into
 `<prefix>/share/mavlink_hub_package_set/<bundle>/`.
+
+### Adding a runtime package to a bundle
+
+A bundle that should also produce a self-contained runtime package adds a
+manifest `cmake/packages/<bundle>.cmake` and nothing else: it sets
+`MHP_PACKAGE_ENABLED ON` and names the resource directory, the runtime library
+allowlist (`MHP_PACKAGE_LIBRARY_PATTERNS`, glob patterns under `<prefix>/lib`), the
+plugin files (`MHP_PACKAGE_PLUGIN_FILES`, exact names under `<prefix>/lib`), the
+configs and user plans to generate (`MHP_PACKAGE_CONFIGS`,
+`MHP_PACKAGE_USER_PLANS`; `<name>.json.in` templates are substituted, plain
+`<name>.json` files are copied), the launcher and the README. The engine
+`cmake/make_runtime_package.cmake` assembles `<prefix>/package/<bundle>/`
+(default, overridable with `-DMHP_PACKAGE_DIR=<dir>`) at install time, clearing and
+regenerating it, and it fails the install if a configured library or plugin is
+missing or if a shipped text file still contains `<PREFIX>` or the install
+prefix. Set `MHP_PACKAGE_INSTALL_EXAMPLES OFF` when the package replaces the
+bundle's example resources, so nothing is installed under
+`<prefix>/share/mavlink_hub_package_set/<bundle>/`.
+
+The package itself is documented by the README that the manifest names; keep it
+prefix-free and describe the layout, the run and config selection, relocation and
+any external runtime requirement.
 
 Example skeleton:
 
