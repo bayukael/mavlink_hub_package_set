@@ -1,0 +1,220 @@
+# make_runtime_package.cmake
+#
+# Assembles the self-contained runtime package of one bundle. It runs at
+# `cmake --install` time and turns the installed prefix into a small relocatable
+# tree that can be copied anywhere and run in place:
+#
+#     <package>/
+#     ├── bin/mavlink_hub            the installed hub executable
+#     ├── lib/                       the hub's runtime libraries, allowlisted
+#     ├── plugins/                   the bundle's agent and transport plugins
+#     ├── config/                    generated application configs
+#     ├── user-plan/                 generated user plans
+#     ├── mavlink_hub                launcher
+#     └── README.md
+#
+# One engine serves every bundle: the bundle-specific input comes from a package
+# manifest (`cmake/packages/<bundle>.cmake`), which the top-level CMakeLists.txt
+# includes and passes on through the `install(CODE)` block. The manifest names the
+# source resource directory, the library allowlist, the plugin list, the configs
+# and user plans to generate, the launcher and the README.
+#
+# Expected input variables (passed by the including install(CODE) block):
+#   MHP_PREFIX                   install prefix the bundle installed into
+#   MHP_PACKAGE_DIR              destination package directory
+#   MHP_PACKAGE_NAME             bundle name, for messages only
+#   MHP_PACKAGE_RESOURCES_DIR    resources/<bundle> in the package-set source
+#   MHP_PACKAGE_LIBRARY_PATTERNS glob patterns, relative to <prefix>/lib
+#   MHP_PACKAGE_PLUGIN_FILES     plugin file names, relative to <prefix>/lib
+#   MHP_PACKAGE_CONFIGS          config names (<name>.json[.in] under config/)
+#   MHP_PACKAGE_USER_PLANS       user-plan names (<name>.json[.in] under user-plan/)
+#   MHP_PACKAGE_LAUNCHER         launcher file name in the resources directory
+#   MHP_PACKAGE_README           README file name in the resources directory
+#
+# The package directory is cleared first and nothing outside it is written, so
+# re-running install produces the same tree. Development content from the prefix
+# (headers, CMake package configs, static libraries, test/mock libraries, example
+# resources) is deliberately not copied, and only the manifest's allowlists are:
+# a prefix shared with another bundle cannot leak that bundle's plugins or
+# transports into this package.
+
+foreach(_required MHP_PREFIX MHP_PACKAGE_DIR MHP_PACKAGE_RESOURCES_DIR
+    MHP_PACKAGE_LAUNCHER MHP_PACKAGE_README)
+  if(NOT ${_required})
+    message(FATAL_ERROR "make_runtime_package.cmake: ${_required} is not set")
+  endif()
+endforeach()
+
+get_filename_component(_prefix "${MHP_PREFIX}" ABSOLUTE)
+get_filename_component(_package "${MHP_PACKAGE_DIR}" ABSOLUTE)
+if(NOT MHP_PACKAGE_NAME)
+  set(MHP_PACKAGE_NAME "${_package}")
+endif()
+
+# Refuse to clear anything that could destroy the prefix (or a parent of it) or
+# the filesystem root.
+if(_package STREQUAL "/" OR _package STREQUAL "${_prefix}")
+  message(FATAL_ERROR
+    "Refusing to build the ${MHP_PACKAGE_NAME} package in '${_package}': it is "
+    "the filesystem root or the install prefix itself. Choose another "
+    "MHP_PACKAGE_DIR.")
+endif()
+string(FIND "${_prefix}/" "${_package}/" _package_is_prefix_ancestor)
+if(NOT _package_is_prefix_ancestor EQUAL -1)
+  message(FATAL_ERROR
+    "Refusing to build the ${MHP_PACKAGE_NAME} package in '${_package}': it is a "
+    "parent of the install prefix '${_prefix}'. Choose another MHP_PACKAGE_DIR.")
+endif()
+
+# ---------------------------------------------------------------------------
+# The installed hub executable.
+# ---------------------------------------------------------------------------
+set(_hub "${_prefix}/bin/mavlink_hub")
+if(NOT EXISTS "${_hub}")
+  message(FATAL_ERROR
+    "Cannot build the ${MHP_PACKAGE_NAME} package: '${_hub}' does not exist. "
+    "Build the ${MHP_PACKAGE_NAME} bundle first (cmake --build), then install.")
+endif()
+
+# ---------------------------------------------------------------------------
+# Runtime libraries: an explicit allowlist, never <prefix>/lib/*.so*. The
+# version wildcards keep the versioned sonames and the unversioned symlinks;
+# matching specific library families keeps a prefix shared with another bundle
+# (plugins, transports) from leaking into the package.
+# ---------------------------------------------------------------------------
+set(_libraries)
+foreach(_pattern IN LISTS MHP_PACKAGE_LIBRARY_PATTERNS)
+  file(GLOB _matches "${_prefix}/lib/${_pattern}")
+  if(NOT _matches)
+    message(FATAL_ERROR
+      "Cannot build the ${MHP_PACKAGE_NAME} package: no library matches "
+      "'${_prefix}/lib/${_pattern}'. Rebuild the ${MHP_PACKAGE_NAME} bundle.")
+  endif()
+  list(APPEND _libraries ${_matches})
+endforeach()
+list(REMOVE_DUPLICATES _libraries)
+
+# ---------------------------------------------------------------------------
+# Assemble the package. Clear it first so regeneration is idempotent, and create
+# the layout before anything is copied into it.
+# ---------------------------------------------------------------------------
+file(REMOVE_RECURSE "${_package}")
+foreach(_dir bin lib plugins config user-plan)
+  file(MAKE_DIRECTORY "${_package}/${_dir}")
+endforeach()
+set(_package_plugins "${_package}/plugins")
+
+# ---------------------------------------------------------------------------
+# Plugin libraries: exact file names, again never a <prefix>/lib/*.so* glob, and
+# required to be present so a manifest typo fails the install instead of silently
+# shipping an incomplete package.
+#
+# Plugins are copied by content (`cmake -E copy` follows symlinks), not through
+# `file(INSTALL)`: a transport whose `<name>.so` in the prefix is a versioned
+# soname symlink would otherwise be reproduced as a dangling link, because its
+# target is not part of the plugin set. The hub dlopens a plugin by path, so the
+# plain file name is all that is needed.
+# ---------------------------------------------------------------------------
+foreach(_plugin IN LISTS MHP_PACKAGE_PLUGIN_FILES)
+  if(NOT EXISTS "${_prefix}/lib/${_plugin}")
+    message(FATAL_ERROR
+      "Cannot build the ${MHP_PACKAGE_NAME} package: '${_prefix}/lib/${_plugin}' "
+      "does not exist. Rebuild the ${MHP_PACKAGE_NAME} bundle.")
+  endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E copy
+      "${_prefix}/lib/${_plugin}" "${_package_plugins}/${_plugin}"
+    RESULT_VARIABLE _plugin_copy_result)
+  if(NOT _plugin_copy_result EQUAL 0)
+    message(FATAL_ERROR
+      "Cannot build the ${MHP_PACKAGE_NAME} package: copying "
+      "'${_prefix}/lib/${_plugin}' failed (${_plugin_copy_result}).")
+  endif()
+endforeach()
+
+# The hub executable keeps its executable bit.
+file(INSTALL DESTINATION "${_package}/bin" TYPE EXECUTABLE FILES "${_hub}")
+
+# file(INSTALL) copies symlinks as symlinks (unlike `cmake -E copy`), so the
+# soname chain lib<name>.so -> lib<name>.so.<major> -> lib<name>.so.<version>
+# survives.
+file(INSTALL DESTINATION "${_package}/lib" TYPE SHARED_LIBRARY FILES ${_libraries})
+
+# ---------------------------------------------------------------------------
+# Generated files. Each config and user plan comes from the bundle's resources
+# directory. A `<name>.json.in` template is substituted; a plain `<name>.json` is
+# copied as-is. The substitution injects the package-relative directories, so the
+# generated file refers to "plugins/..." and "user-plan/..." and to no absolute
+# path or install prefix.
+# ---------------------------------------------------------------------------
+function(_mhp_generate_file _source_base _destination)
+  if(EXISTS "${_source_base}.in")
+    set(_template "${_source_base}.in")
+  elseif(EXISTS "${_source_base}")
+    set(_template "${_source_base}")
+  else()
+    message(FATAL_ERROR
+      "Cannot build the ${MHP_PACKAGE_NAME} package: '${_source_base}.in' or "
+      "'${_source_base}' does not exist.")
+  endif()
+  file(READ "${_template}" _content)
+  string(REPLACE "@MHP_PLUGIN_DIR@" "plugins" _content "${_content}")
+  string(REPLACE "@MHP_CONFIG_DIR@" "config" _content "${_content}")
+  string(REPLACE "@MHP_USER_PLAN_DIR@" "user-plan" _content "${_content}")
+  if(_content MATCHES "@MHP_[A-Z_]+@")
+    message(FATAL_ERROR
+      "Cannot build the ${MHP_PACKAGE_NAME} package: '${_template}' still "
+      "contains an unsubstituted placeholder (${CMAKE_MATCH_0}).")
+  endif()
+  file(WRITE "${_destination}" "${_content}")
+endfunction()
+
+set(_generated)
+foreach(_config IN LISTS MHP_PACKAGE_CONFIGS)
+  set(_destination "${_package}/config/${_config}.json")
+  _mhp_generate_file("${MHP_PACKAGE_RESOURCES_DIR}/config/${_config}.json"
+    "${_destination}")
+  list(APPEND _generated "${_destination}")
+endforeach()
+
+foreach(_plan IN LISTS MHP_PACKAGE_USER_PLANS)
+  set(_destination "${_package}/user-plan/${_plan}.json")
+  _mhp_generate_file("${MHP_PACKAGE_RESOURCES_DIR}/user-plan/${_plan}.json"
+    "${_destination}")
+  list(APPEND _generated "${_destination}")
+endforeach()
+
+# Launcher and README are copied verbatim; they are written prefix-free.
+file(INSTALL DESTINATION "${_package}" TYPE PROGRAM
+  FILES "${MHP_PACKAGE_RESOURCES_DIR}/${MHP_PACKAGE_LAUNCHER}")
+file(INSTALL DESTINATION "${_package}" TYPE FILE
+  FILES "${MHP_PACKAGE_RESOURCES_DIR}/${MHP_PACKAGE_README}")
+
+# ---------------------------------------------------------------------------
+# Guard: no text file in the package may refer to the install prefix, a
+# <PREFIX> placeholder, or the build tree. The files checked here are every
+# text file the package carries (the launcher, the README, the generated configs
+# and user plans); the binary and library files are not text.
+# ---------------------------------------------------------------------------
+set(_text_files
+  "${_package}/${MHP_PACKAGE_LAUNCHER}"
+  "${_package}/${MHP_PACKAGE_README}"
+  ${_generated}
+)
+foreach(_text_file IN LISTS _text_files)
+  file(READ "${_text_file}" _text)
+  if(_text MATCHES "<PREFIX>")
+    message(FATAL_ERROR
+      "Refusing to finish the ${MHP_PACKAGE_NAME} package: '${_text_file}' "
+      "contains a <PREFIX> placeholder.")
+  endif()
+  string(FIND "${_text}" "${_prefix}" _prefix_position)
+  if(NOT _prefix_position EQUAL -1)
+    message(FATAL_ERROR
+      "Refusing to finish the ${MHP_PACKAGE_NAME} package: '${_text_file}' "
+      "contains the install prefix '${_prefix}'.")
+  endif()
+endforeach()
+
+message(STATUS
+  "Installed the ${MHP_PACKAGE_NAME}-bundle runtime package: ${_package}")

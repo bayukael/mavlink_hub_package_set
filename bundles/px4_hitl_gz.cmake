@@ -21,10 +21,12 @@
 #
 # Built artifacts that are only runtime-loadable plugins (the agent .so files and
 # the transport libs) are installed into <prefix>/lib so that mavlink_hub can
-# dlopen them; the shipped app config in resources/px4_hitl_gz/ references them
-# there. The gz_agent additionally requires the Gazebo system packages
-# (gz-cmake3, gz-msgs10, gz-transport13, sdformat14), which are found via
-# find_package at configure time.
+# dlopen them from the prefix; `cmake --install` then assembles the bundle's
+# self-contained runtime package (default <prefix>/package/px4_hitl_gz/, see
+# cmake/packages/px4_hitl_gz.cmake), which ships those plugins under plugins/ and
+# references them from its generated configs. The gz_agent additionally requires
+# the Gazebo Harmonic-era system packages (gz-cmake3, gz-msgs10, gz-transport13,
+# sdformat14), which are found via find_package at configure time.
 
 include("${CMAKE_CURRENT_LIST_DIR}/common/MakeDependency.cmake")
 
@@ -79,15 +81,14 @@ add_mhp_dependency(serial_byte_transport
 # dependency libraries above through the shared install prefix
 # (CMAKE_PREFIX_PATH), and builds the mavlink_hub executable via its activated
 # main target. Its CLI11, FTXUI and jsoncons dependencies are vendored inside
-# the repository, so no separate submodule handling is needed. The repository's
-# CMakeLists.txt defines no install rules, so we disable the ExternalProject
-# install step; the runnable executable is produced in the bundle's build tree
-# and run from there.
+# the repository, so no separate submodule handling is needed. The repository
+# installs the executable and its internal libraries, so the normal install step
+# runs: bin/mavlink_hub and libpendarlab-mavlink_hub_*.so* land in the prefix and
+# the runtime package is assembled from them.
 add_mhp_dependency(mavlink_hub
     GIT_REPOSITORY https://github.com/bayukael/mavlink_hub.git
     GIT_TAG main
     DEPENDS mavlink_hub_sdk
-    SKIP_INSTALL
 )
 
 # mavlink_hub_heartbeat_generator — an mavlink_hub Agent plugin that periodically
