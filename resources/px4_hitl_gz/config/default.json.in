@@ -1,0 +1,33 @@
+{
+  "agent_lib_list": [
+    {
+      "name": "heartbeat_generator",
+      "path": "@MHP_PLUGIN_DIR@/libmavlink_hub_heartbeat_generator.so",
+      "sym": "getHeartbeatAgentDefinition"
+    },
+    {
+      "name": "gz_agent",
+      "path": "@MHP_PLUGIN_DIR@/libmavlink_hub_gz_agent.so",
+      "sym": "getGzAgentDefinition"
+    },
+    {
+      "name": "presence_monitor",
+      "path": "@MHP_PLUGIN_DIR@/libmavlink_hub_presence_monitor.so",
+      "sym": "getPresenceMonitorAgentDefinition"
+    }
+  ],
+  "transport_lib_list": [
+    {
+      "name": "SerialByteTransport",
+      "path": "@MHP_PLUGIN_DIR@/libpendarlab-serial_byte_transport.so",
+      "sym": "getSerialByteTransportDefinition"
+    },
+    {
+      "name": "UdpByteTransport",
+      "path": "@MHP_PLUGIN_DIR@/libpendarlab-udp_byte_transport.so",
+      "sym": "getUdpByteTransportDefinition"
+    }
+  ],
+  "path_to_startup_user_plan": "@MHP_USER_PLAN_DIR@/serial.json",
+  "apply_user_plan_on_startup": true
+}

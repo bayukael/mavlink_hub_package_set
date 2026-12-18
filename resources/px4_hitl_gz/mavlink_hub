@@ -1,0 +1,153 @@
+#!/bin/sh
+#
+# mavlink_hub launcher for the self-contained px4_hitl_gz-bundle runtime package.
+#
+# The package is relocatable: the package root is derived from this launcher's
+# own path, so the launcher works from any working directory and after the
+# package directory is copied or moved. It runs the hub with the package root as
+# its working directory, points the runtime loader at the package's lib/ and
+# plugins/, roots the Gazebo plugin and resource search paths at the package, and
+# execs the real binary so signals and exit codes pass through.
+#
+# Usage:
+#   ./mavlink_hub                    # use config/default.json (serial plan)
+#   ./mavlink_hub --config udp       # use config/udp.json (UDP plan)
+#   ./mavlink_hub --config <ref>     # use another config under config/
+#   ./mavlink_hub --help             # show this help
+
+set -eu
+
+PROG=$(basename "$0")
+
+# Resolve this script's own path (following symlinks) and derive the package
+# root from it, so the launcher does not depend on the caller's directory. When
+# the launcher is invoked through PATH ($0 has no slash), look it up first.
+case "$0" in
+  */*) self=$0 ;;
+  *) self=$(command -v "$0" 2>/dev/null || printf '%s' "$0") ;;
+esac
+self=$(readlink -f "$self")
+ROOT=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P)
+
+# Print the config names available in <root>/config (without the .json suffix).
+available_configs() {
+  found=""
+  for cfg in "$ROOT"/config/*.json; do
+    [ -f "$cfg" ] || continue
+    name=$(basename "$cfg")
+    printf '  %s\n' "${name%.json}"
+    found=1
+  done
+  if [ -z "$found" ]; then
+    printf '  (none)\n'
+  fi
+}
+
+usage() {
+  cat <<EOF
+Usage: $PROG [--config <ref> | -c <ref> | --config=<ref>]
+       $PROG --help
+
+Run the bundled mavlink_hub. With no arguments it uses config/default.json,
+which applies the serial (PX4 HITL over serial/USB) startup plan.
+
+Options:
+  -c <ref>, --config <ref>
+                Run with another config file instead of config/default.json.
+                The ".json" suffix is optional. A relative <ref> is resolved
+                under this package's config/ directory and must not escape it
+                (".." is rejected); an absolute <ref> is used as-is.
+  -h, --help    Show this help and exit without starting the hub.
+
+Configs available in config/:
+EOF
+  available_configs
+}
+
+config_ref=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    -c|--config)
+      if [ $# -lt 2 ]; then
+        printf '%s: option %s requires an argument\n' "$PROG" "$1" >&2
+        exit 2
+      fi
+      config_ref=$2
+      shift 2
+      ;;
+    --config=*)
+      config_ref=${1#--config=}
+      shift
+      ;;
+    *)
+      printf '%s: unexpected argument: %s\n' "$PROG" "$1" >&2
+      printf "Try '%s --help'.\n" "$PROG" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [ -z "$config_ref" ]; then
+  config_path="$ROOT/config/default.json"
+else
+  case "$config_ref" in
+    /*)
+      # Absolute references are used as-is.
+      config_path=$config_ref
+      ;;
+    *)
+      # Relative references live under config/ and may not escape it.
+      case "/$config_ref/" in
+        */../*)
+          printf "%s: config reference '%s' escapes config/\n" "$PROG" "$config_ref" >&2
+          exit 2
+          ;;
+      esac
+      case "$config_ref" in
+        *.json) config_path="$ROOT/config/$config_ref" ;;
+        *) config_path="$ROOT/config/$config_ref.json" ;;
+      esac
+      ;;
+  esac
+fi
+
+if [ ! -f "$config_path" ]; then
+  printf '%s: config file not found: %s\n' "$PROG" "$config_path" >&2
+  exit 1
+fi
+
+# Make the package's own libraries and plugins resolvable without any caller-side
+# setup: plugin transports and agents are dlopen'ed plugins that link the hub's
+# libraries, and the plugins are searched before inherited values.
+lib_path="$ROOT/lib:$ROOT/plugins"
+if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+  lib_path="$lib_path:$LD_LIBRARY_PATH"
+fi
+
+# Gazebo integration: the agent plugins load the converter from GZ_PLUGIN_PATH and
+# look models and worlds up in GZ_SIM_RESOURCE_PATH. Both are rooted inside this
+# package so they survive relocation and never point at a build tree or an install
+# prefix. The two directories are not part of the package yet (the converter and
+# the demo world are installed there by later work), so today these entries simply
+# resolve to nothing; a value the caller already set is kept after ours.
+gz_plugin_path="$ROOT/gz-plugins"
+if [ -n "${GZ_PLUGIN_PATH:-}" ]; then
+  gz_plugin_path="$gz_plugin_path:$GZ_PLUGIN_PATH"
+fi
+gz_resource_path="$ROOT/share/gazebo-resources"
+if [ -n "${GZ_SIM_RESOURCE_PATH:-}" ]; then
+  gz_resource_path="$gz_resource_path:$GZ_SIM_RESOURCE_PATH"
+fi
+
+# The hub resolves the relative paths inside a config (e.g. the startup user plan)
+# against its working directory, so run it from the package root and pass an
+# absolute config path.
+cd "$ROOT"
+export LD_LIBRARY_PATH="$lib_path"
+export GZ_PLUGIN_PATH="$gz_plugin_path"
+export GZ_SIM_RESOURCE_PATH="$gz_resource_path"
+exec "$ROOT/bin/mavlink_hub" -c "$config_path"

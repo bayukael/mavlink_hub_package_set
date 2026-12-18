@@ -46,7 +46,8 @@ add_mhp_dependency(mavlink_hub_sdk
 # separate submodule handling is needed. The repository installs the hub
 # executable and its internal libraries into the shared prefix; the top-level
 # CMakeLists.txt then turns that install into the relocatable runtime package
-# under <prefix>/package/minimal/ (see cmake/make_minimal_package.cmake).
+# under <prefix>/package/minimal/ (see cmake/packages/minimal.cmake and
+# cmake/make_runtime_package.cmake).
 add_mhp_dependency(mavlink_hub
     GIT_REPOSITORY https://github.com/bayukael/mavlink_hub.git
     GIT_TAG main
