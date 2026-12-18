@@ -1,4 +1,4 @@
-# px4_hitl.cmake — the PX4 HITL plugin bundle
+# px4_hitl_gz.cmake — the PX4 HITL plugin bundle
 #
 # Aggregates the full MAVLink/Gazebo bridge needed to run PX4 in Hardware-In-The-
 # Loop (HITL) with Gazebo: the mavlink_hub app, its dependencies, and every
@@ -21,7 +21,7 @@
 #
 # Built artifacts that are only runtime-loadable plugins (the agent .so files and
 # the transport libs) are installed into <prefix>/lib so that mavlink_hub can
-# dlopen them; the shipped app config in resources/px4_hitl/ references them
+# dlopen them; the shipped app config in resources/px4_hitl_gz/ references them
 # there. The gz_agent additionally requires the Gazebo system packages
 # (gz-cmake3, gz-msgs10, gz-transport13, sdformat14), which are found via
 # find_package at configure time.
@@ -116,7 +116,7 @@ add_mhp_dependency(mavlink_hub_gz_agent
 
 # mavlink_hub_presence_monitor — an mavlink_hub Agent plugin that listens to a
 # MAVLink endpoint and reports the per-SYS_ID incoming message frequency. It is
-# kept in this bundle so px4_hitl remains the complete agent/transport set and does
+# kept in this bundle so px4_hitl_gz remains the complete agent/transport set and does
 # not drift from the comm-only bundle (bundles/comm-only.cmake). It builds against
 # the installed SDK and has no install rules, so INSTALL_COPY places the plugin
 # .so into <prefix>/lib.

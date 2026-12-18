@@ -28,6 +28,6 @@
       "sym": "getUdpByteTransportDefinition"
     }
   ],
-  "path_to_startup_user_plan": "<PREFIX>/share/mavlink_hub_package_set/px4_hitl/user_plan_udp.json",
+  "path_to_startup_user_plan": "<PREFIX>/share/mavlink_hub_package_set/px4_hitl_gz/user_plan_udp.json",
   "apply_user_plan_on_startup": true
 }

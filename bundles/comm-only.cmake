@@ -13,15 +13,15 @@
 #
 # Everything is built together, in dependency order, into the bundle's single
 # install prefix. It deliberately omits everything Gazebo: no mavlink_hub_gz_agent
-# and no Gazebo system packages. It is the comm-only subset of the px4_hitl bundle
-# (bundles/px4_hitl.cmake), which additionally carries the gz_agent and the
+# and no Gazebo system packages. It is the comm-only subset of the px4_hitl_gz bundle
+# (bundles/px4_hitl_gz.cmake), which additionally carries the gz_agent and the
 # Gazebo/serial full bridge. The two bundles stay in lockstep: every plugin that
-# comm-only carries is also carried by px4_hitl.
+# comm-only carries is also carried by px4_hitl_gz.
 #
 # Built artifacts that are only runtime-loadable plugins (the agent .so files and
 # the transport libs) are installed into <prefix>/lib so that mavlink_hub can
 # dlopen them; the app config in test/comm-only/resources/ (and the shipped
-# resources/px4_hitl/) references them there.
+# resources/px4_hitl_gz/) references them there.
 
 include("${CMAKE_CURRENT_LIST_DIR}/common/MakeDependency.cmake")
 

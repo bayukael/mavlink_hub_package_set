@@ -52,9 +52,9 @@ include("${BUNDLE_DIR}/${BUNDLE}.cmake")
 # package (see the package block below); its JSON files are also installed as
 # example resources here.
 #
-# The px4_hitl app config uses a <PREFIX> placeholder for the plugin .so paths
+# The px4_hitl_gz app config uses a <PREFIX> placeholder for the plugin .so paths
 # and the plan path; substitute the real install prefix at runtime (see
-# resources/px4_hitl/README.md).
+# resources/px4_hitl_gz/README.md).
 # ---------------------------------------------------------------------------
 set(MHP_BUNDLE_RESOURCES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources/${BUNDLE}")
 if(EXISTS "${MHP_BUNDLE_RESOURCES_DIR}")
