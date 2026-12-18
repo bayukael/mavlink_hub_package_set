@@ -16,7 +16,7 @@ mavlink_hub_package_set/
 │   ├── deps.cmake          # the mavlink_hub dependencies bundle (-DBUNDLE=deps)
 │   ├── minimal.cmake       # the minimal mavlink_hub bundle (-DBUNDLE=minimal)
 │   ├── comm-only.cmake     # the communications-only bundle (-DBUNDLE=comm-only)
-│   ├── px4_hitl.cmake      # the PX4 HITL plugin bundle (-DBUNDLE=px4_hitl)
+│   ├── px4_hitl_gz.cmake   # the PX4 HITL plugin bundle (-DBUNDLE=px4_hitl_gz)
 │   └── common/             # helpers shared by bundles
 │       ├── MakeDependency.cmake    # wraps a repo as an ExternalProject
 │       └── init_submodules.cmake   # best-effort submodule init (HTTPS override)
@@ -24,7 +24,7 @@ mavlink_hub_package_set/
 │   └── make_minimal_package.cmake  # assembles the minimal-bundle runtime package
 ├── resources/
 │   ├── minimal/            # default app config + user plan, launcher, package README
-│   └── px4_hitl/           # example UserPlan docs + app config for the PX4 HITL bundle
+│   └── px4_hitl_gz/        # example UserPlan docs + app config for the PX4 HITL bundle
 ├── test/
 │   └── comm-only/          # integration test for the comm-only bundle
 │       ├── README.md       # scenario/tag reference + how to run
@@ -44,7 +44,7 @@ Each bundle's example resources are installed only for that bundle, under
 | `deps` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk` | Dependency-only. No plugins, no Gazebo/serial pieces, no runnable app. |
 | `minimal` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk`, `mavlink_hub` | The runnable minimal `mavlink_hub` app (installed) plus a relocatable runtime package under `<prefix>/package/minimal/`. No plugins, no Gazebo/serial pieces. |
 | `comm-only` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_presence_monitor` | The **communications-only** bundle: the runnable `mavlink_hub` plus the real serial/UDP transports and the two MAVLink-traffic agent plugins, **Gazebo-free** (no `mavlink_hub_gz_agent`). The vehicle for the `test/comm-only/` integration test. |
-| `px4_hitl` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_gz_agent`, `mavlink_hub_presence_monitor` | The complete MAVLink/Gazebo bridge for PX4 HITL: everything `comm-only` ships plus the `gz_agent` and the Gazebo pieces. It also carries the `presence_monitor`, so it stays in lockstep with `comm-only`. Requires the Gazebo Garden system packages to build `mavlink_hub_gz_agent`. |
+| `px4_hitl_gz` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_gz_agent`, `mavlink_hub_presence_monitor` | The complete MAVLink/Gazebo bridge for PX4 HITL: everything `comm-only` ships plus the `gz_agent` and the Gazebo pieces. It also carries the `presence_monitor`, so it stays in lockstep with `comm-only`. Requires the Gazebo Garden system packages to build `mavlink_hub_gz_agent`. |
 
 ## Requirements
 
@@ -197,9 +197,9 @@ transport/agent combination (PTY and UDP) — each run in the foreground so the 
 is observable. See `test/comm-only/README.md` for the full scenario table and
 how to run it.
 
-### What the `px4_hitl` bundle builds
+### What the `px4_hitl_gz` bundle builds
 
-The `px4_hitl` bundle is the **complete** MAVLink/Gazebo bridge for running PX4 in
+The `px4_hitl_gz` bundle is the **complete** MAVLink/Gazebo bridge for running PX4 in
 HITL with Gazebo. On top of the minimal stack it adds the plugins and the
 Gazebo/serial pieces:
 
@@ -215,17 +215,17 @@ Gazebo/serial pieces:
 10. **mavlink_hub_presence_monitor** — the `presence_monitor` agent plugin (`libmavlink_hub_presence_monitor.so`)
 
 The transport libraries and agent plugins are all installed into `<prefix>/lib`,
-so `mavlink_hub`'s runtime loader (`dlopen`) can find them; shipped `resources/px4_hitl/app_config.json` loads all five. Build it with:
+so `mavlink_hub`'s runtime loader (`dlopen`) can find them; shipped `resources/px4_hitl_gz/app_config.json` loads all five. Build it with:
 
 ```sh
-cmake -S . -B build-px4-hitl -DBUNDLE=px4_hitl -DCMAKE_INSTALL_PREFIX=<prefix>
-cmake --build build-px4-hitl -j8
-cmake --install build-px4-hitl
+cmake -S . -B build-px4-hitl-gz -DBUNDLE=px4_hitl_gz -DCMAKE_INSTALL_PREFIX=<prefix>
+cmake --build build-px4-hitl-gz -j8
+cmake --install build-px4-hitl-gz
 ```
 
 The `mavlink_hub` executable is produced in the bundle's build tree (this bundle
 still skips the hub's install step) and runs from there. See
-`resources/px4_hitl/README.md` for the full run instructions, the example
+`resources/px4_hitl_gz/README.md` for the full run instructions, the example
 UserPlan documents (UDP and serial/USB PX4 HITL paths), and the app config that
 loads all the bundled plugins.
 

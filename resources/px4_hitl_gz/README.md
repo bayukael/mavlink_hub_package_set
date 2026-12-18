@@ -1,6 +1,6 @@
 # PX4 HITL plugin bundle
 
-The `px4_hitl` bundle (`-DBUNDLE=px4_hitl`) is the **complete** MAVLink/Gazebo
+The `px4_hitl_gz` bundle (`-DBUNDLE=px4_hitl_gz`) is the **complete** MAVLink/Gazebo
 bridge, ready to run PX4 in Hardware-In-The-Loop (HITL) with Gazebo Simulator. It
 builds the minimal `mavlink_hub` stack **plus** every plugin the bridge needs,
 all together into one install prefix:
@@ -37,11 +37,11 @@ which deliberately omits all the plugins and Gazebo/serial pieces.
 Pick an install prefix and configure, build, and install:
 
 ```sh
-cmake -S . -B build-px4-hitl \
-  -DBUNDLE=px4_hitl \
+cmake -S . -B build-px4-hitl-gz \
+  -DBUNDLE=px4_hitl_gz \
   -DCMAKE_INSTALL_PREFIX=<prefix>
-cmake --build build-px4-hitl -j8
-cmake --install build-px4-hitl
+cmake --build build-px4-hitl-gz -j8
+cmake --install build-px4-hitl-gz
 ```
 
 The bundle builds in dependency order and installs everything into `<prefix>`.
@@ -54,7 +54,7 @@ defines no install rules); it is produced in the bundle's build tree and run fro
 there:
 
 ```sh
-build-px4-hitl/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub --help
+build-px4-hitl-gz/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub --help
 ```
 
 ## Running the assembled bridge
@@ -64,7 +64,7 @@ build-px4-hitl/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub --help
 
    ```sh
    sed "s|<PREFIX>|$HOME/mavlink_hub_package/install|g" \
-       <prefix>/share/mavlink_hub_package_set/px4_hitl/app_config.json \
+       <prefix>/share/mavlink_hub_package_set/px4_hitl_gz/app_config.json \
        > app_config.json
    ```
 
@@ -80,7 +80,7 @@ build-px4-hitl/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub --help
 
    ```sh
    LD_LIBRARY_PATH=<prefix>/lib \
-     build-px4-hitl/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub \
+     build-px4-hitl-gz/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub \
      -c app_config.json
    ```
 
@@ -89,7 +89,7 @@ build-px4-hitl/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub --help
 
 ## What the UserPlan examples declare
 
-`resources/px4_hitl/user_plan_udp.json` — the PX4 HITL-over-UDP path:
+`resources/px4_hitl_gz/user_plan_udp.json` — the PX4 HITL-over-UDP path:
 
 - endpoint `px4_udp` of type `UdpByteTransport` (local port, remote
   address:port of the autopilot), connected on create;
@@ -99,7 +99,7 @@ build-px4-hitl/_deps/mavlink_hub/src/mavlink_hub-build/mavlink_hub --help
   `iris` model in the `default` Gazebo world (topic names auto-generated), with
   the sensor send-loop at 250 Hz.
 
-`resources/px4_hitl/user_plan_serial.json` — the PX4 HITL-over-serial/USB path:
+`resources/px4_hitl_gz/user_plan_serial.json` — the PX4 HITL-over-serial/USB path:
 
 - endpoint `px4_serial` of type `SerialByteTransport` (device path and baud
   rate of the flight controller), connected on create;
