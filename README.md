@@ -249,19 +249,26 @@ package replaces them.
 
 #### How to build
 
+Set these cache variables when you configure the bundle:
+
+- `CMAKE_INSTALL_PREFIX=<prefix>` — where the bundle installs its packages and
+  where the runtime package is assembled from. Required.
+- `MHP_PACKAGE_DIR=<dir>` — where the runtime package is written. Optional;
+  defaults to `<prefix>/package/px4_hitl_gz/`.
+
 ```sh
 cmake -S . -B build-px4-hitl-gz \
   -DBUNDLE=px4_hitl_gz \
-  -DCMAKE_INSTALL_PREFIX=<prefix>
+  -DCMAKE_INSTALL_PREFIX=<prefix> \
+  -DMHP_PACKAGE_DIR=<dir>
 cmake --build build-px4-hitl-gz -j8
 cmake --install build-px4-hitl-gz
 ```
 
-`CMAKE_INSTALL_PREFIX` is required. `MHP_PACKAGE_DIR=<dir>` is optional and
-defaults to `<prefix>/package/px4_hitl_gz/`. `cmake --install` clears and
-regenerates the package, so re-running install is safe and idempotent, and it
-refuses to build the package in `/`, in the install prefix itself, or in a parent
-of the prefix.
+Drop the `-DMHP_PACKAGE_DIR=<dir>` line to use the default location.
+`cmake --install` assembles the runtime package, clearing and regenerating it, so
+re-running install is safe and idempotent; it refuses to build the package in
+`/`, in the install prefix itself, or in a parent of the prefix.
 
 The prefix keeps its development content (headers, libraries, `lib/cmake/`
 package configs), so downstream CMake projects can still consume the bundle.
