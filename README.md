@@ -284,9 +284,10 @@ cd <prefix>/package/px4_hitl_gz
 
 The launcher derives the package root from its own path, runs the hub with the
 package root as its working directory, prepends the package's `lib/` and
-`plugins/` to `LD_LIBRARY_PATH`, roots `GZ_PLUGIN_PATH` and `GZ_SIM_RESOURCE_PATH`
-inside the package, and execs the binary, so it works from any working directory
-and after the directory is copied or moved. See
+`plugins/` to `LD_LIBRARY_PATH`, and execs the binary, so it works from any
+working directory and after the directory is copied or moved. It sets nothing
+Gazebo-side: the plugin and resource search paths belong to the process that
+starts Gazebo, not to the hub. See
 [`resources/px4_hitl_gz/README.md`](resources/px4_hitl_gz/README.md) for the
 package documentation: layout, config selection, the plans, how to add plugins or
 configs, relocation, the Gazebo Harmonic runtime requirement and the serial-link
