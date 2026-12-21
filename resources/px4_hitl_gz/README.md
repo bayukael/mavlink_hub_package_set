@@ -7,7 +7,8 @@ generated from, and it needs no `LD_LIBRARY_PATH` or other setup from the caller
 
 It carries the hub, its runtime libraries, the three agent plugins
 (`heartbeat_generator`, `gz_agent`, `presence_monitor`), the two transports
-(serial and UDP), one config per PX4 HITL link, and a launcher.
+(serial and UDP), one config per PX4 HITL link, a launcher, and the Gazebo demo
+resources (the `x500_gimbal` model family and the `default` world).
 
 ## Layout
 
@@ -22,12 +23,18 @@ config/default.json     default application config — applies the serial plan
 config/udp.json         the same, applying the UDP plan
 user-plan/serial.json   PX4 HITL over serial/USB
 user-plan/udp.json      PX4 HITL over UDP
+share/gazebo-resources/ the demo Gazebo models and the demo world:
+                        models/{x500_gimbal,x500,x500_base,gimbal} and
+                        worlds/default.sdf, with their licences and a README
+                        describing their upstream and local deviations
 README.md               this file
 ```
 
 `config/` holds application configs, `user-plan/` holds the user plans a config
 points at, and `plugins/` holds the loadable agent and transport libraries. The
 launcher puts `lib/` and `plugins/` on the runtime library path for you.
+`share/gazebo-resources/` is not consumed by the hub: it is data for the Gazebo
+process on the other side of the bridge.
 
 ## Running
 
@@ -83,9 +90,9 @@ transport and in the endpoint name the `gz_bridge` agent attaches to.
   (`device_path` `/dev/ttyUSB0`, `baud_rate` `115200`), connected on create;
 - agent `heartbeat` of type `heartbeat_generator`, sending a MAVLink `HEARTBEAT`
   every second so PX4 recognises a MAVLink device;
-- agent `gz_bridge` of type `gz_agent`, bridging `px4_serial` to the `iris` model
-  in the `default` Gazebo world (topic names auto-generated), sensor send-loop at
-  250 Hz.
+- agent `gz_bridge` of type `gz_agent`, bridging `px4_serial` to the `x500_gimbal`
+  model in the `default` Gazebo world (topic names auto-generated), sensor
+  send-loop at 250 Hz.
 
 `user-plan/udp.json` — the PX4 HITL over UDP path: endpoint `px4_udp` of type
 `UdpByteTransport` (local port 14550, remote `127.0.0.1:14540`), the same
@@ -114,12 +121,26 @@ the package:
 The Gazebo plugin and resource search paths (`GZ_SIM_SYSTEM_PLUGIN_PATH`,
 `GZ_SIM_RESOURCE_PATH`) are Gazebo's environment, not the hub's. Neither the
 launcher nor `mavlink_hub` nor any of its agents reads or sets them, and nothing
-in this package loads a Gazebo plugin: the converter and the model/world are
-resolved by Gazebo itself, in the Gazebo process. They must therefore be set in
-the shell or service that starts Gazebo. The launcher leaves them alone, so a
-value the caller exported before starting the hub passes through unchanged. The
-package does not ship anything for them yet — the actuator converter and the demo
-model/world are added by later work.
+in this package loads a Gazebo plugin: the model/world are resolved by Gazebo
+itself, in the Gazebo process. They must therefore be set in the shell or service
+that starts Gazebo. The launcher leaves them alone, so a value the caller exported
+before starting the hub passes through unchanged.
+
+The demo resources this package ships are pointed at with
+`GZ_SIM_RESOURCE_PATH`, using the `models/` directory (Gazebo resolves
+`model://<name>` against the listed directory itself, not its `models/`
+subdirectory):
+
+```sh
+export GZ_SIM_RESOURCE_PATH=<package>/share/gazebo-resources/models
+gz sim -r <package>/share/gazebo-resources/worlds/default.sdf
+```
+
+`share/gazebo-resources/README.md` describes the model, the world, the upstream
+they come from and every local deviation, and lists the resulting topic names.
+The package itself starts Gazebo for nothing and configures nothing: it only
+carries the tree, so the world keeps working after the package is copied or
+moved.
 
 ### Serial link bandwidth
 
@@ -149,9 +170,11 @@ Raise the baud rate or use the USB port when the actuator path does not appear.
 
 ## Relocating
 
-Copy or move the whole directory, including `lib/` and `plugins/`, and run the
-launcher from the new location. Nothing inside the package refers to its original
-location, so the original can be removed.
+Copy or move the whole directory, including `lib/`, `plugins/` and
+`share/gazebo-resources/`, and run the launcher from the new location. Nothing
+inside the package refers to its original location, so the original can be
+removed; Gazebo finds the demo model and world under the new location as long as
+`GZ_SIM_RESOURCE_PATH` is set from the new one.
 
 This package is assembled by `cmake --install` for `-DBUNDLE=px4_hitl_gz`; see the
 `mavlink_hub_package_set` README for how to build and install the bundle.

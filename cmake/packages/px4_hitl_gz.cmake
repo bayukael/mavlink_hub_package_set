@@ -13,12 +13,14 @@
 #     ├── config/udp.json         applies user-plan/udp.json
 #     ├── user-plan/serial.json   PX4 HITL over serial/USB
 #     ├── user-plan/udp.json      PX4 HITL over UDP
+#     ├── share/gazebo-resources/ the demo model family and the world
 #     └── README.md
 #
-# No gz-plugins/ and no model or world yet: those arrive with the Gazebo converter
-# and the demo world, which install into gz-plugins/ and share/gazebo-resources/.
-# The launcher is hub-only and does not set Gazebo's environment; those variables
-# are set in the process that starts Gazebo.
+# The Gazebo resources are the demo `x500_gimbal` model family and the `default`
+# world; see resources/px4_hitl_gz/gazebo-resources/README.md for their upstream
+# and for every local deviation. They are data that the process starting Gazebo
+# points GZ_SIM_RESOURCE_PATH at, not something either the hub or the launcher
+# loads.
 
 set(MHP_PACKAGE_ENABLED ON)
 set(MHP_PACKAGE_NAME "px4_hitl_gz")
@@ -55,6 +57,15 @@ set(MHP_PACKAGE_CONFIGS default udp)
 set(MHP_PACKAGE_USER_PLANS serial udp)
 set(MHP_PACKAGE_LAUNCHER "mavlink_hub")
 set(MHP_PACKAGE_README "README.md")
+
+# The bundle's Gazebo models and worlds, copied verbatim into
+# share/gazebo-resources/ in the package. This is the only content the package
+# puts under share/: Gazebo resolves its `model://` includes from that directory
+# (the models/ subdirectory, to be exact) through GZ_SIM_RESOURCE_PATH, and the
+# engine's guard rejects any shipped text file that still names the install
+# prefix.
+set(MHP_PACKAGE_GAZEBO_RESOURCES_DIR
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/px4_hitl_gz/gazebo-resources")
 
 # The runtime package replaces the old placeholder examples that this bundle used
 # to install under <prefix>/share/mavlink_hub_package_set/px4_hitl_gz/, so nothing

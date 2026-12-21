@@ -10,6 +10,8 @@
 #     ├── plugins/                   the bundle's agent and transport plugins
 #     ├── config/                    generated application configs
 #     ├── user-plan/                 generated user plans
+#     ├── share/gazebo-resources/    the bundle's Gazebo models and worlds (when
+#     │                              the manifest names a resource directory)
 #     ├── mavlink_hub                launcher
 #     └── README.md
 #
@@ -17,7 +19,8 @@
 # manifest (`cmake/packages/<bundle>.cmake`), which the top-level CMakeLists.txt
 # includes and passes on through the `install(CODE)` block. The manifest names the
 # source resource directory, the library allowlist, the plugin list, the configs
-# and user plans to generate, the launcher and the README.
+# and user plans to generate, the launcher, the README, and the Gazebo resource
+# tree when the bundle ships models or worlds.
 #
 # Expected input variables (passed by the including install(CODE) block):
 #   MHP_PREFIX                   install prefix the bundle installed into
@@ -28,6 +31,9 @@
 #   MHP_PACKAGE_PLUGIN_FILES     plugin file names, relative to <prefix>/lib
 #   MHP_PACKAGE_CONFIGS          config names (<name>.json[.in] under config/)
 #   MHP_PACKAGE_USER_PLANS       user-plan names (<name>.json[.in] under user-plan/)
+#   MHP_PACKAGE_GAZEBO_RESOURCES_DIR
+#                                Gazebo resource tree to copy into
+#                                share/gazebo-resources/ (optional)
 #   MHP_PACKAGE_LAUNCHER         launcher file name in the resources directory
 #   MHP_PACKAGE_README           README file name in the resources directory
 #
@@ -132,9 +138,35 @@ foreach(_plugin IN LISTS MHP_PACKAGE_PLUGIN_FILES)
   endif()
 endforeach()
 
+# ---------------------------------------------------------------------------
+# Gazebo resources: the bundle's models and worlds, when its manifest names a
+# tree. Gazebo reads them through GZ_SIM_RESOURCE_PATH, i.e. as data, so the
+# tree is a declared copy of a source-tree directory rather than an
+# install(DIRECTORY) of something the bundle installed into the prefix. The copy
+# runs after the package has been cleared, so regeneration stays idempotent, and
+# `cmake -E copy_directory` keeps the mesh/texture layout and the licence files
+# exactly as they are in resources/<bundle>/gazebo-resources/.
+# ---------------------------------------------------------------------------
+if(MHP_PACKAGE_GAZEBO_RESOURCES_DIR)
+  if(NOT IS_DIRECTORY "${MHP_PACKAGE_GAZEBO_RESOURCES_DIR}")
+    message(FATAL_ERROR
+      "Cannot build the ${MHP_PACKAGE_NAME} package: "
+      "'${MHP_PACKAGE_GAZEBO_RESOURCES_DIR}' is not a directory.")
+  endif()
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+      "${MHP_PACKAGE_GAZEBO_RESOURCES_DIR}" "${_package}/share/gazebo-resources"
+    RESULT_VARIABLE _gazebo_resources_result)
+  if(NOT _gazebo_resources_result EQUAL 0)
+    message(FATAL_ERROR
+      "Cannot build the ${MHP_PACKAGE_NAME} package: copying "
+      "'${MHP_PACKAGE_GAZEBO_RESOURCES_DIR}' failed "
+      "(${_gazebo_resources_result}).")
+  endif()
+endif()
+
 # The hub executable keeps its executable bit.
 file(INSTALL DESTINATION "${_package}/bin" TYPE EXECUTABLE FILES "${_hub}")
-
 # file(INSTALL) copies symlinks as symlinks (unlike `cmake -E copy`), so the
 # soname chain lib<name>.so -> lib<name>.so.<major> -> lib<name>.so.<version>
 # survives.
@@ -194,13 +226,22 @@ file(INSTALL DESTINATION "${_package}" TYPE FILE
 # Guard: no text file in the package may refer to the install prefix, a
 # <PREFIX> placeholder, or the build tree. The files checked here are every
 # text file the package carries (the launcher, the README, the generated configs
-# and user plans); the binary and library files are not text.
+# and user plans, and -- when the bundle ships Gazebo resources -- its SDFs,
+# model configs, README and licence); the binary and library files are not text.
 # ---------------------------------------------------------------------------
 set(_text_files
   "${_package}/${MHP_PACKAGE_LAUNCHER}"
   "${_package}/${MHP_PACKAGE_README}"
   ${_generated}
 )
+if(MHP_PACKAGE_GAZEBO_RESOURCES_DIR)
+  file(GLOB_RECURSE _gazebo_text_files
+    "${_package}/share/gazebo-resources/*.sdf"
+    "${_package}/share/gazebo-resources/*.config"
+    "${_package}/share/gazebo-resources/*.md"
+    "${_package}/share/gazebo-resources/LICENSE")
+  list(APPEND _text_files ${_gazebo_text_files})
+endif()
 foreach(_text_file IN LISTS _text_files)
   file(READ "${_text_file}" _text)
   if(_text MATCHES "<PREFIX>")
