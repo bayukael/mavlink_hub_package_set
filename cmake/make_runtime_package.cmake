@@ -227,7 +227,8 @@ file(INSTALL DESTINATION "${_package}" TYPE FILE
 # <PREFIX> placeholder, or the build tree. The files checked here are every
 # text file the package carries (the launcher, the README, the generated configs
 # and user plans, and -- when the bundle ships Gazebo resources -- its SDFs,
-# model configs, README and licence); the binary and library files are not text.
+# model configs, README and licence files); the binary and library files are not
+# text.
 # ---------------------------------------------------------------------------
 set(_text_files
   "${_package}/${MHP_PACKAGE_LAUNCHER}"
@@ -239,7 +240,7 @@ if(MHP_PACKAGE_GAZEBO_RESOURCES_DIR)
     "${_package}/share/gazebo-resources/*.sdf"
     "${_package}/share/gazebo-resources/*.config"
     "${_package}/share/gazebo-resources/*.md"
-    "${_package}/share/gazebo-resources/LICENSE")
+    "${_package}/share/gazebo-resources/LICENSE*")
   list(APPEND _text_files ${_gazebo_text_files})
 endif()
 foreach(_text_file IN LISTS _text_files)

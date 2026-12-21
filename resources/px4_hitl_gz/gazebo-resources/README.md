@@ -17,15 +17,15 @@ Gazebo, not something the hub or its launcher loads.
   `models/gimbal`, and `worlds/default.sdf` (the world is extended, see below).
 
 The models are third-party BSD-3-Clause content and are redistributed with their
-notices intact:
+notices intact, each notice next to the models it covers:
 
 | Path | Licence |
 | --- | --- |
 | `models/x500/` | BSD-3-Clause, Copyright (c) 2022 Rudis Laboratories (`models/x500/LICENSE`) |
 | `models/x500_base/` | BSD-3-Clause, Copyright (c) 2022 Rudis Laboratories (`models/x500_base/LICENSE`) |
-| `models/gimbal/` | Repository-level BSD-3-Clause, Copyright (c) 2022 PX4 Autopilot for Drones (`LICENSE` in this directory) |
-| `models/x500_gimbal/` | Repository-level BSD-3-Clause, Copyright (c) 2022 PX4 Autopilot for Drones (`LICENSE` in this directory) |
-| `worlds/default.sdf` | Repository-level BSD-3-Clause, Copyright (c) 2022 PX4 Autopilot for Drones (`LICENSE` in this directory) |
+| `models/gimbal/` | Repository-level BSD-3-Clause, Copyright (c) 2022 PX4 Autopilot for Drones (`models/gimbal/LICENSE`) |
+| `models/x500_gimbal/` | Repository-level BSD-3-Clause, Copyright (c) 2022 PX4 Autopilot for Drones (`models/x500_gimbal/LICENSE`) |
+| `worlds/default.sdf` | Adapted from the upstream repository-level BSD-3-Clause `worlds/default.sdf`; that notice ships with the two models above, and the changes are listed below |
 
 The models' `model.config` authors are unchanged. This bundle adds no licence of
 its own; the third-party terms of the whole tool set are accounted for
@@ -40,15 +40,21 @@ from that reference is the sensor rate (250 Hz on all four sensors).
 ```text
 gazebo-resources/
 ├── README.md          this file
-├── LICENSE            upstream repository-level BSD-3-Clause notice
 ├── models/
-│   ├── x500_gimbal/   merges x500 and gimbal, adds the pose publisher
-│   ├── x500/          the four MulticopterMotorModel rotors
-│   ├── x500_base/     airframe, rotor geometry, meshes, the four HIL sensors
-│   └── gimbal/        three-axis gimbal with camera, driven on servo_0..2
+│   ├── x500_gimbal/   merges x500 and gimbal, adds the pose publisher;
+│   │                  carries LICENSE (repository-level BSD-3-Clause)
+│   ├── x500/          the four MulticopterMotorModel rotors; carries LICENSE
+│   ├── x500_base/     airframe, rotor geometry, meshes, the four HIL sensors;
+│   │                  carries LICENSE
+│   └── gimbal/        three-axis gimbal with camera, driven on servo_0..2;
+│                      carries LICENSE (repository-level BSD-3-Clause)
 └── worlds/
     └── default.sdf    `<world name="default">`, 250 Hz physics, the model, ground, sun
 ```
+
+Every model directory carries the licence notice that covers it, so a model that
+is copied out or reused on its own keeps its terms; there is no separate
+tree-level licence file.
 
 The four directories must stay together: `x500_gimbal` includes `model://x500`
 and `model://gimbal` with `merge='true'`, and `x500` includes
@@ -96,12 +102,17 @@ these changes:
    load in a headless run.
 6. **`thumbnails/` dropped** from `models/x500` and `models/x500_base`. They are
    the resource browser's preview images and nothing in the tree references them.
+7. **The repository-level `LICENSE` copied into `models/gimbal/` and
+   `models/x500_gimbal/`.** Upstream keeps one notice at the repository root; here
+   each model directory carries the notice that covers it so a model reused on its
+   own keeps its terms, and no tree-level licence file is added on top of the
+   upstream ones.
 
 The world (`worlds/default.sdf`) is upstream's `worlds/default.sdf` plus:
 
-7. `<include><uri>model://x500_gimbal</uri></include>`, so the demo starts with
+8. `<include><uri>model://x500_gimbal</uri></include>`, so the demo starts with
    the vehicle in it;
-8. the system plugins the world needs — `Physics`, `UserCommands`,
+9. the system plugins the world needs — `Physics`, `UserCommands`,
    `SceneBroadcaster`, `Sensors`, `Imu`, `AirPressure`, `Magnetometer`,
    `NavSat` — so it runs without PX4's `server.config`. This is required, not
    cosmetic: in Harmonic each of the four HIL sensor types is published by its
