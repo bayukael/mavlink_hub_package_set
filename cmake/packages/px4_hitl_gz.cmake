@@ -17,7 +17,8 @@
 #
 # No gz-plugins/ and no model or world yet: those arrive with the Gazebo converter
 # and the demo world, which install into gz-plugins/ and share/gazebo-resources/.
-# The launcher already roots GZ_PLUGIN_PATH and GZ_SIM_RESOURCE_PATH there.
+# The launcher is hub-only and does not set Gazebo's environment; those variables
+# are set in the process that starts Gazebo.
 
 set(MHP_PACKAGE_ENABLED ON)
 set(MHP_PACKAGE_NAME "px4_hitl_gz")

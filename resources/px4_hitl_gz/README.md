@@ -111,11 +111,15 @@ the package:
 - `sdformat14`
 - `gz-sim8` (the Gazebo Simulator itself, when the other side of the bridge runs)
 
-The Gazebo plugin and resource search paths (`GZ_PLUGIN_PATH`,
-`GZ_SIM_RESOURCE_PATH`) are rooted inside this package by the launcher. The
+The Gazebo plugin and resource search paths (`GZ_SIM_SYSTEM_PLUGIN_PATH`,
+`GZ_SIM_RESOURCE_PATH`) are Gazebo's environment, not the hub's. Neither the
+launcher nor `mavlink_hub` nor any of its agents reads or sets them, and nothing
+in this package loads a Gazebo plugin: the converter and the model/world are
+resolved by Gazebo itself, in the Gazebo process. They must therefore be set in
+the shell or service that starts Gazebo. The launcher leaves them alone, so a
+value the caller exported before starting the hub passes through unchanged. The
 package does not ship anything for them yet — the actuator converter and the demo
-model/world are added by later work — so for now they resolve to nothing, and a
-caller's existing value is kept after the package's own entry.
+model/world are added by later work.
 
 ### Serial link bandwidth
 
