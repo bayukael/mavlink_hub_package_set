@@ -1,0 +1,164 @@
+# Gazebo resources — the demo `x500_gimbal` model family and the `default` world
+
+This directory is the Gazebo half of the PX4 HITL demo shipped by the
+`px4_hitl_gz` bundle: a public PX4 vehicle model with the four HIL sensors the
+`gz_agent` reads, the four motor models it drives, a gimbal it can also drive,
+and the world that hosts them.
+
+`cmake --install -DBUNDLE=px4_hitl_gz` copies this tree verbatim to
+`<package>/share/gazebo-resources/`; it is data for the process that starts
+Gazebo, not something the hub or its launcher loads.
+
+## Upstream and provenance
+
+- **Source:** <https://github.com/PX4/PX4-gazebo-models>
+- **Commit:** `e5997f4` ("fix(worlds): make the ground collision a 100 km box")
+- **Vendored:** `models/x500_gimbal`, `models/x500`, `models/x500_base`,
+  `models/gimbal`, and `worlds/default.sdf` (the world is extended, see below).
+
+The models are third-party BSD-3-Clause content and are redistributed with their
+notices intact, each notice next to the models it covers:
+
+| Path | Licence |
+| --- | --- |
+| `models/x500/` | BSD-3-Clause, Copyright (c) 2022 Rudis Laboratories (`models/x500/LICENSE`) |
+| `models/x500_base/` | BSD-3-Clause, Copyright (c) 2022 Rudis Laboratories (`models/x500_base/LICENSE`) |
+| `models/gimbal/` | Repository-level BSD-3-Clause, Copyright (c) 2022 PX4 Autopilot for Drones (`models/gimbal/LICENSE`) |
+| `models/x500_gimbal/` | Repository-level BSD-3-Clause, Copyright (c) 2022 PX4 Autopilot for Drones (`models/x500_gimbal/LICENSE`) |
+| `worlds/default.sdf` | Adapted from the upstream repository-level BSD-3-Clause `worlds/default.sdf`; that notice ships with the two models above, and the changes are listed below |
+
+The models' `model.config` authors are unchanged. This bundle adds no licence of
+its own; the third-party terms of the whole tool set are accounted for
+separately by the ecosystem's own licence work.
+
+**No ARRC content is included in this tree.** No file, mesh, texture, path or
+team identifier from the private ARRC/FS models was copied; the only thing taken
+from that reference is the sensor rate (250 Hz on all four sensors).
+
+## Layout
+
+```text
+gazebo-resources/
+├── README.md          this file
+├── models/
+│   ├── x500_gimbal/   merges x500 and gimbal, adds the pose publisher;
+│   │                  carries LICENSE (repository-level BSD-3-Clause)
+│   ├── x500/          the four MulticopterMotorModel rotors; carries LICENSE
+│   ├── x500_base/     airframe, rotor geometry, meshes, the four HIL sensors;
+│   │                  carries LICENSE
+│   └── gimbal/        three-axis gimbal with camera, driven on servo_0..2;
+│                      carries LICENSE (repository-level BSD-3-Clause)
+└── worlds/
+    └── default.sdf    `<world name="default">`, 250 Hz physics, the model, ground, sun
+```
+
+Every model directory carries the licence notice that covers it, so a model that
+is copied out or reused on its own keeps its terms; there is no separate
+tree-level licence file.
+
+The four directories must stay together: `x500_gimbal` includes `model://x500`
+and `model://gimbal` with `merge='true'`, and `x500` includes
+`model://x500_base`, so the include URIs only resolve when all four are
+reachable from the resource path.
+
+## Deviations from upstream
+
+Everything else is upstream content. A diff against `e5997f4` should show only
+these changes:
+
+1. **All four sensors at 250 Hz** (`models/x500_base/model.sdf`).
+   `imu_sensor`, `air_pressure_sensor`, `magnetometer_sensor` and
+   `navsat_sensor` are set to `update_rate` 250, from upstream's 250/50/100/30.
+   The demo follows the PX4 HITL reference platform, which publishes all four at
+   250 Hz, and the `gz_agent` emits `HIL_SENSOR` only once imu, baro and mag have
+   all updated since its last tick. The sensor names, their `base_link` parent,
+   the noise models and `<gz_frame_id>` are upstream's.
+2. **`MotorFailurePlugin` removed** (`models/x500/model.sdf`). Upstream ends the
+   model with `<plugin filename="MotorFailurePlugin"
+   name="gz::sim::systems::MotorFailureSystem">`, a PX4-gazebo-models system that
+   plain `gz-harmonic` does not ship; leaving it in makes every run log a failed
+   plugin load. The four `MulticopterMotorModel` rotors are unchanged (motors
+   0..3, `command/motor_speed`, `maxRotVelocity` 1000, ccw/ccw/cw/cw).
+3. **`PosePublisher` added** (`models/x500_gimbal/model.sdf`).
+   `gz::sim::systems::PosePublisher` with `publish_model_pose` and
+   `use_pose_vector_msg` true and the link, sensor, collision and visual pose
+   publications false, so it publishes `gz.msgs.Pose_V` on
+   `/model/x500_gimbal/pose`. Harmonic's `PosePublisher` has no configurable rate:
+   it publishes once per simulation step, so its observed rate equals the physics
+   rate.
+4. **Gimbal joints on `servo_0..2`** (`models/gimbal/model.sdf`). The three stock
+   `JointPositionController`s keep their upstream PIDs, `cmd_min`/`cmd_max` and
+   joint limits, but subscribe `servo_0` (roll, `cgo3_horizontal_arm_joint`),
+   `servo_1` (pitch, `cgo3_camera_joint`) and `servo_2` (yaw,
+   `cgo3_vertical_arm_joint`) instead of `command/gimbal_{roll,pitch,yaw}`. That
+   is the positional convention the actuator pipeline drives
+   (`gz.msgs.Double` on `/model/x500_gimbal/servo_<i>`, index = `pos_cmd_map`
+   entry).
+5. **The camera sensor does not render automatically**
+   (`models/gimbal/model.sdf`). The camera link, its joint, its geometry and
+   `camera_imu` are upstream's, but the 1280x720 camera sensor has
+   `<always_on>0</always_on>` and `<visualize>false</visualize>`: the camera
+   pipeline is not part of the HITL loop and an always-on 30 Hz stream is wasted
+   load in a headless run.
+6. **`thumbnails/` dropped** from `models/x500` and `models/x500_base`. They are
+   the resource browser's preview images and nothing in the tree references them.
+7. **The repository-level `LICENSE` copied into `models/gimbal/` and
+   `models/x500_gimbal/`.** Upstream keeps one notice at the repository root; here
+   each model directory carries the notice that covers it so a model reused on its
+   own keeps its terms, and no tree-level licence file is added on top of the
+   upstream ones.
+
+The world (`worlds/default.sdf`) is upstream's `worlds/default.sdf` plus:
+
+8. `<include><uri>model://x500_gimbal</uri></include>`, so the demo starts with
+   the vehicle in it;
+9. the system plugins the world needs — `Physics`, `UserCommands`,
+   `SceneBroadcaster`, `Sensors`, `Imu`, `AirPressure`, `Magnetometer`,
+   `NavSat` — so it runs without PX4's `server.config`. This is required, not
+   cosmetic: in Harmonic each of the four HIL sensor types is published by its
+   own system, and `gz sim`'s default `server.config` loads none of them, so a
+   world carrying only `Sensors` loads the model but publishes no sensor topic.
+
+The rest of the world is upstream's: `<world name="default">`, 250 Hz physics
+(`max_step_size` 0.004, `real_time_update_rate` 250), gravity, the
+`<magnetic_field>` (a magnetometer reads zero without it), the adiabatic
+`<atmosphere>` (a plausible barometer), the `<spherical_coordinates>` (NavSat
+needs them for a fix), the ground plane and the sun.
+
+## Running the world
+
+Give Gazebo the `models/` directory as its resource path — that is how Gazebo
+resolves `model://<name>` (its own `simulation-gazebo` exporter does the same),
+and the `gazebo-resources/` root alone is not enough:
+
+```sh
+export GZ_SIM_RESOURCE_PATH=<package>/share/gazebo-resources/models
+gz sim -r <package>/share/gazebo-resources/worlds/default.sdf
+```
+
+`test/px4_hitl_gz/` ships a container and an entrypoint that do exactly this
+against the source tree, headless or with a GUI; see its README for the topic
+list and how to inspect it.
+
+## What a consumer of this tree can rely on
+
+With the world running, these names are stable because
+`mavlink_hub_gz_agent` derives them from `world_name=default` and
+`vehicle_name=x500_gimbal`:
+
+| Topic | Type | Publisher |
+| --- | --- | --- |
+| `/world/default/model/x500_gimbal/link/base_link/sensor/imu_sensor/imu` | `gz.msgs.IMU` | `Imu` system, 250 Hz |
+| `/world/default/model/x500_gimbal/link/base_link/sensor/air_pressure_sensor/air_pressure` | `gz.msgs.FluidPressure` | `AirPressure` system, 250 Hz |
+| `/world/default/model/x500_gimbal/link/base_link/sensor/magnetometer_sensor/magnetometer` | `gz.msgs.Magnetometer` | `Magnetometer` system, 250 Hz |
+| `/world/default/model/x500_gimbal/link/base_link/sensor/navsat_sensor/navsat` | `gz.msgs.NavSat` | `NavSat` system, 250 Hz |
+| `/model/x500_gimbal/pose` | `gz.msgs.Pose_V` | `PosePublisher`, once per simulation step |
+
+and the model is commanded on:
+
+| Topic | Type | Consumer |
+| --- | --- | --- |
+| `/x500_gimbal/command/motor_speed` | `gz.msgs.Actuators` (4 velocities) | the four `MulticopterMotorModel` rotors |
+| `/model/x500_gimbal/servo_0` | `gz.msgs.Double` | roll joint (`cgo3_horizontal_arm_joint`) |
+| `/model/x500_gimbal/servo_1` | `gz.msgs.Double` | pitch joint (`cgo3_camera_joint`) |
+| `/model/x500_gimbal/servo_2` | `gz.msgs.Double` | yaw joint (`cgo3_vertical_arm_joint`) |

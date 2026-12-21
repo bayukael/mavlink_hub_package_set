@@ -1,0 +1,208 @@
+# px4_hitl_gz Gazebo demo test kit
+
+This `test/px4_hitl_gz/` folder holds the **test kit** for the Gazebo half of the
+`px4_hitl_gz` bundle: a container that runs the bundle's demo world, and the
+entrypoint that starts it. It is not part of the runtime package and it changes
+nothing that is installed.
+
+The demo is the public PX4 `x500_gimbal` model family (an x500 airframe with a
+three-axis camera gimbal) in a world named `default`, shipped by the bundle under
+`resources/px4_hitl_gz/gazebo-resources/` and installed to
+`<package>/share/gazebo-resources/`. The kit **mounts that source tree read-only**
+instead of baking it into the image, so an SDF edit needs no image rebuild and
+the SDF stays the single source of truth.
+
+Nothing here argues about pass or fail: this kit runs the world and leaves the
+observation to a human or to a later check script. What a run is expected to show
+is listed below and in
+[`resources/px4_hitl_gz/gazebo-resources/README.md`](../../resources/px4_hitl_gz/gazebo-resources/README.md).
+
+## Layout
+
+```
+test/px4_hitl_gz/
+├── README.md            # this file
+├── Dockerfile           # ubuntu:jammy + gz-harmonic (OSRF apt repository)
+├── entrypoint.sh        # prepares Gazebo's environment, runs `gz sim -r` on the world
+├── docker-compose.yml   # mounts the resource tree read-only, sets GZ_SIM_RESOURCE_PATH
+└── fake-autopilot/      # the MAVLink HIL test double (a separate CMake project)
+```
+
+`fake-autopilot/` is not used by this kit: it is the HIL test double, built
+separately against a bundle install prefix, and it needs the hub, not Gazebo.
+
+## Requirements
+
+- Docker (with the compose plugin) on the machine that runs the demo.
+- Network access while the image is built (the OSRF apt repository).
+- A display only for the GUI mode. The headless mode needs none, and no GPU: the
+  image carries software OpenGL (`libgl1-mesa-dri`).
+- No autopilot, no hub and no hardware. The kit runs Gazebo alone; the `gz_agent`
+  runs on the host side when the full loop is assembled.
+
+## Build
+
+```sh
+cd test/px4_hitl_gz
+docker compose build
+```
+
+That is the whole build: the image contains Gazebo Harmonic and no repository
+content. The world, the models and their meshes are mounted at run time, and the
+build works from a clean clone.
+
+## How to run
+
+Headless (the default, and the unattended path):
+
+```sh
+cd test/px4_hitl_gz
+docker compose up --build      # Ctrl-C to stop
+```
+
+The container starts `gz sim -r -s --headless-rendering` on `worlds/default.sdf`
+with `GZ_SIM_RESOURCE_PATH` pointing at the mounted `models/` directory. All five
+topics publish, but there is no GUI window: inspect them from a shell in the same
+container (below) or from the host with the same `GZ_PARTITION`.
+
+With a GUI, on a machine that has a display:
+
+```sh
+docker compose run --rm gazebo --gui      # needs an X server to be reachable
+```
+
+The compose service has no display wiring on purpose; run Gazebo on the host
+(`GZ_SIM_RESOURCE_PATH=<repo>/resources/px4_hitl_gz/gazebo-resources/models gz sim -r
+<repo>/resources/px4_hitl_gz/gazebo-resources/worlds/default.sdf`) if passing an X
+socket into the container is not worth it. GUI rendering is a convenience; the
+headless path is the one the follow-up checks use.
+
+### Entrypoint options
+
+```
+px4-hitl-gz-entrypoint [--gui | --headless] [--world <name|path>]
+```
+
+- `--headless` (default) — server only, offscreen rendering.
+- `--gui` — start the GUI too.
+- `--world <name|path>` — another world under `worlds/` (name, `.sdf` optional)
+  or a path to an `.sdf`. Defaults to `$GZ_WORLD`, then `default`.
+- `GZ_SIM_EXTRA_ARGS` — extra `gz sim` arguments, word-split on purpose (e.g.
+  `GZ_SIM_EXTRA_ARGS="--iterations 250 --verbose 4"`), useful for a bounded run.
+- `GZ_RESOURCES_ROOT` — where the resource tree is mounted (default
+  `/gazebo-resources`).
+
+Example: a fixed-length run instead of an unattended one:
+
+```sh
+docker compose run --rm -e GZ_SIM_EXTRA_ARGS="--iterations 1000" gazebo --headless
+```
+
+## Inspecting a running world
+
+Everything is done with the Gazebo CLI inside the same container:
+
+```sh
+docker compose exec gazebo gz topic -l                  # every topic
+docker compose exec gazebo gz topic -i -t <topic>       # type, publishers, subscribers
+docker compose exec gazebo gz topic -f -t <topic>       # inter-message period (seconds)
+docker compose exec gazebo gz topic -e -n 1 -t <topic>  # one sample message
+docker compose exec gazebo gz model --list              # entities in the world
+docker compose exec gazebo gz model -m x500_gimbal --pose
+docker compose exec gazebo gz model -m x500_gimbal -l   # links and their sensors
+```
+
+`gz topic -f` prints the **period**, not the rate: 0.004 s per message is 250 Hz.
+For a bounded, reproducible run, `docker compose run --rm -e
+GZ_SIM_EXTRA_ARGS="--iterations 1000" gazebo --headless` stops after 4 s of
+simulated time instead of running until Ctrl-C.
+
+## What a run publishes
+
+With `world_name=default` and `vehicle_name=x500_gimbal` — the names the shipped
+plans use and `mavlink_hub_gz_agent` derives its topics from — a running world
+publishes:
+
+| Topic | Type | Rate |
+| --- | --- | --- |
+| `/world/default/model/x500_gimbal/link/base_link/sensor/imu_sensor/imu` | `gz.msgs.IMU` | 250 Hz |
+| `/world/default/model/x500_gimbal/link/base_link/sensor/air_pressure_sensor/air_pressure` | `gz.msgs.FluidPressure` | 250 Hz |
+| `/world/default/model/x500_gimbal/link/base_link/sensor/magnetometer_sensor/magnetometer` | `gz.msgs.Magnetometer` | 250 Hz |
+| `/world/default/model/x500_gimbal/link/base_link/sensor/navsat_sensor/navsat` | `gz.msgs.NavSat` | 250 Hz |
+| `/model/x500_gimbal/pose` | `gz.msgs.Pose_V` | per simulation step |
+
+The four sensor rates come from the models' `update_rate` (all 250 Hz, which is
+the reference platform's rate, not upstream's 250/50/100/30). The pose rate has
+no `update_rate` to agree with: Harmonic's `PosePublisher` publishes once per
+simulation step, so at the world's 250 Hz physics it is observed at about the
+same rate as the sensors. It is a consequence of the step size, not a configured
+sensor rate.
+
+The model is commanded on:
+
+| Topic | Type | Consumer |
+| --- | --- | --- |
+| `/x500_gimbal/command/motor_speed` | `gz.msgs.Actuators`, four velocities | the four stock `MulticopterMotorModel` rotors |
+| `/model/x500_gimbal/servo_0` | `gz.msgs.Double` | roll joint (`cgo3_horizontal_arm_joint`) |
+| `/model/x500_gimbal/servo_1` | `gz.msgs.Double` | pitch joint (`cgo3_camera_joint`) |
+| `/model/x500_gimbal/servo_2` | `gz.msgs.Double` | yaw joint (`cgo3_vertical_arm_joint`) |
+
+For a hand check, publishing a value on one of them is enough to see a reaction:
+
+```sh
+docker compose exec gazebo gz topic -t /model/x500_gimbal/servo_0 \
+  -m gz.msgs.Double -p "data: 0.2"
+docker compose exec gazebo gz topic -t /x500_gimbal/command/motor_speed \
+  -m gz.msgs.Actuators -p "velocity: 900 velocity: 900 velocity: 900 velocity: 900"
+```
+
+## What the model should show
+
+An x500 airframe — one body, four arms with `5010` motor bases, propellers
+`1345`, and the HFD/CF body material — resting on the ground plane with the
+three-axis gimbal under it: the mount, vertical arm, horizontal arm and the camera
+body, hanging from `base_link` through `GimbalAttachJoint`. The pose publisher is
+attached at the model level, so `/model/x500_gimbal/pose` carries the model's own
+pose, not the links'.
+
+The gimbal camera is present but does not render automatically: it is out of the
+HITL path and a 1280x720 stream at 30 Hz is wasted load in a headless run. Its
+`camera_info`/`image` topics exist (the `Sensors` system advertises them), but it
+only produces images if something subscribes and requests them.
+
+In the GUI the model is at the world origin, upright, sitting on the ground with
+no motors turning; without motor commands it stays there.
+
+## Cautions
+
+- **The resources must be mounted, not copied.** `docker-compose.yml` mounts
+  `../../resources/px4_hitl_gz/gazebo-resources` at `/gazebo-resources:ro`. If you
+  run the image by hand, mount it yourself and set `GZ_SIM_RESOURCE_PATH` to its
+  `models/` directory: Gazebo resolves `model://<name>` against the listed
+  directory itself, not its `models/` subdirectory, so pointing at
+  `gazebo-resources` alone makes every include fail.
+- **Gazebo's unclean shutdown is not a model fault.** Gazebo sometimes reports
+  `corrupted size vs. prev_size` (or a similar allocator message) while it tears
+  down, and may exit non-zero on Ctrl-C. That is recorded as environment risk
+  R-03 in `artifacts/MHS-22-px4-hitl-gz-test-path.md`; treat it as an environment
+  deviation, not as a failure of this world or model.
+- **Software rendering.** In the container the `Sensors` system uses software
+  OpenGL (`libgl1-mesa-dri`); `libEGL` warnings about `dri2` are normal there and
+  do not affect the four HIL sensors, which need no rendering.
+- **`gz_frame_id` warnings are expected.** The models carry Gazebo's
+  `<gz_frame_id>` extension, which plain SDF parsing reports as an unknown
+  element; Gazebo itself reads it and stamps the sensor messages' `frame_id` with
+  `base_link`.
+- **Version drift.** The image installs the current `gz-harmonic` from the OSRF
+  repository, not a pinned patch release. Record `gz sim --versions` per run
+  (the artifact's §7.1 asks for it) so a behaviour change can be attributed.
+
+## Provenance
+
+The model family and the world are vendored third-party BSD-3-Clause content from
+[PX4/PX4-gazebo-models](https://github.com/PX4/PX4-gazebo-models) at `e5997f4`.
+`resources/px4_hitl_gz/gazebo-resources/README.md` records the exact upstream
+paths, the licence of each model directory, the no-ARRC statement and every local
+deviation from upstream. The kit needs no private image, repository or
+credentials: the image is `ubuntu:jammy` plus the public OSRF Gazebo packages, and
+the resources come from this repository.

@@ -11,7 +11,12 @@
 # plugins and resources in its own process:
 #
 #     GZ_SIM_SYSTEM_PLUGIN_PATH  <- <package>/gz-plugins
-#     GZ_SIM_RESOURCE_PATH       <- <package>/share/gazebo-resources
+#     GZ_SIM_RESOURCE_PATH       <- <package>/share/gazebo-resources/models
+#
+# The resource path is the models/ directory, not the tree above it: Gazebo
+# resolves a `model://<name>` URI against each listed directory itself, so the
+# demo model family (and any world's `model://` includes) only resolves when
+# models/ is the entry.
 #
 # Both are prepended, so a directory a caller already exported is kept after the
 # package's one. Nothing else is touched: GZ_PLUGIN_PATH, LD_LIBRARY_PATH and the
@@ -64,4 +69,4 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P)
 # "${VAR:+:$VAR}" appends the caller's value only when it is set, which keeps it
 # working under `set -u`.
 export GZ_SIM_SYSTEM_PLUGIN_PATH="$ROOT/gz-plugins${GZ_SIM_SYSTEM_PLUGIN_PATH:+:$GZ_SIM_SYSTEM_PLUGIN_PATH}"
-export GZ_SIM_RESOURCE_PATH="$ROOT/share/gazebo-resources${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESOURCE_PATH}"
+export GZ_SIM_RESOURCE_PATH="$ROOT/share/gazebo-resources/models${GZ_SIM_RESOURCE_PATH:+:$GZ_SIM_RESOURCE_PATH}"

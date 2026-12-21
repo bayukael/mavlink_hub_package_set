@@ -15,12 +15,16 @@
 #     ├── config/udp.json         applies user-plan/udp.json
 #     ├── user-plan/serial.json   PX4 HITL over serial/USB
 #     ├── user-plan/udp.json      PX4 HITL over UDP
+#     ├── share/gazebo-resources/ the demo model family and the world
 #     └── README.md
 #
-# No model or world yet: those arrive with the demo world and install into
-# share/gazebo-resources/. gz-env.sh already points GZ_SIM_RESOURCE_PATH there.
-# The launcher is hub-only and does not set Gazebo's environment; gz-env.sh is
-# what prepares the process that starts Gazebo.
+# The Gazebo resources are the demo `x500_gimbal` model family and the `default`
+# world; see resources/px4_hitl_gz/gazebo-resources/README.md for their upstream
+# and for every local deviation. They are data that the process starting Gazebo
+# points GZ_SIM_RESOURCE_PATH at (gz-env.sh does exactly that), not something
+# either the hub or the launcher loads. The launcher is hub-only and does not set
+# Gazebo's environment; gz-env.sh is what prepares the process that starts
+# Gazebo.
 
 set(MHP_PACKAGE_ENABLED ON)
 set(MHP_PACKAGE_NAME "px4_hitl_gz")
@@ -62,8 +66,9 @@ set(MHP_PACKAGE_GZ_PLUGIN_FILES
 )
 
 # The sourceable Gazebo environment script: it roots GZ_SIM_SYSTEM_PLUGIN_PATH at
-# gz-plugins/ and GZ_SIM_RESOURCE_PATH at share/gazebo-resources/ (where the demo
-# model and world land later) and is copied as a program so it stays executable.
+# gz-plugins/ and GZ_SIM_RESOURCE_PATH at share/gazebo-resources/models (where the
+# demo model family and world are installed) and is copied as a program so it
+# stays executable.
 set(MHP_PACKAGE_GZ_ENV "gz-env.sh")
 
 # One config per plan. config/default.json applies the serial plan (the PX4 HITL
@@ -75,6 +80,15 @@ set(MHP_PACKAGE_CONFIGS default udp)
 set(MHP_PACKAGE_USER_PLANS serial udp)
 set(MHP_PACKAGE_LAUNCHER "mavlink_hub")
 set(MHP_PACKAGE_README "README.md")
+
+# The bundle's Gazebo models and worlds, copied verbatim into
+# share/gazebo-resources/ in the package. This is the only content the package
+# puts under share/: Gazebo resolves its `model://` includes from that directory
+# (the models/ subdirectory, to be exact) through GZ_SIM_RESOURCE_PATH, and the
+# engine's guard rejects any shipped text file that still names the install
+# prefix.
+set(MHP_PACKAGE_GAZEBO_RESOURCES_DIR
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/px4_hitl_gz/gazebo-resources")
 
 # The runtime package replaces the old placeholder examples that this bundle used
 # to install under <prefix>/share/mavlink_hub_package_set/px4_hitl_gz/, so nothing

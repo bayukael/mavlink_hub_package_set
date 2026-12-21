@@ -8,8 +8,9 @@ generated from, and it needs no `LD_LIBRARY_PATH` or other setup from the caller
 It carries the hub, its runtime libraries, the three agent plugins
 (`heartbeat_generator`, `gz_agent`, `presence_monitor`), the two transports
 (serial and UDP), one config per PX4 HITL link, a launcher, and the Gazebo side
-of the bridge: the `DoubleVBridge` actuator converter plugin and `gz-env.sh`,
-the script that makes Gazebo find it.
+of the bridge: the `DoubleVBridge` actuator converter plugin, the demo
+`x500_gimbal` model family and `default` world, and `gz-env.sh`, the script that
+points Gazebo at them.
 
 ## Layout
 
@@ -27,14 +28,20 @@ config/default.json     default application config — applies the serial plan
 config/udp.json         the same, applying the UDP plan
 user-plan/serial.json   PX4 HITL over serial/USB
 user-plan/udp.json      PX4 HITL over UDP
+share/gazebo-resources/ the demo Gazebo models and the demo world:
+                        models/{x500_gimbal,x500,x500_base,gimbal} and
+                        worlds/default.sdf, with their licences and a README
+                        describing their upstream and local deviations
 README.md               this file
 ```
 
 `config/` holds application configs, `user-plan/` holds the user plans a config
 points at, and `plugins/` holds the loadable agent and transport libraries. The
 launcher puts `lib/` and `plugins/` on the runtime library path for you.
-`gz-plugins/` is not a hub directory: nothing in the hub loads it. It holds the
-Gazebo plugin, and `gz-env.sh` is what points Gazebo at it.
+`share/gazebo-resources/` is not consumed by the hub either: it is data for the
+Gazebo process on the other side of the bridge. `gz-plugins/` is not a hub
+directory: nothing in the hub loads it. It holds the Gazebo plugin, and
+`gz-env.sh` is what points Gazebo at both directories.
 
 ## Running
 
@@ -96,7 +103,7 @@ it:
 
 ```sh
 source gz-env.sh
-gz sim -r <world>.sdf
+gz sim -r share/gazebo-resources/worlds/default.sdf
 ```
 
 `gz-env.sh` takes no argument and needs no placeholder substitution: it derives
@@ -107,7 +114,7 @@ leaves the rest alone:
 | Variable | Value | Consumed by |
 | --- | --- | --- |
 | `GZ_SIM_SYSTEM_PLUGIN_PATH` | `<package>/gz-plugins` | Gazebo's system-plugin loader: makes `libpendarlab-gz_double_v_bridge.so` resolvable |
-| `GZ_SIM_RESOURCE_PATH` | `<package>/share/gazebo-resources` | Gazebo's `model://` lookup, once a model and world are installed there |
+| `GZ_SIM_RESOURCE_PATH` | `<package>/share/gazebo-resources/models` | Gazebo's `model://` lookup: makes the demo model family's `model://` URIs resolvable |
 
 A value the caller already exported is kept after the package's directory, so
 `gz-env.sh` can be sourced on top of an existing Gazebo setup. It sets nothing
@@ -135,9 +142,13 @@ environment of the shell that later starts Gazebo, so the script prints how to
 source it and exits with status 1.
 
 The converter is built against Gazebo Harmonic (`gz-sim8`, with `gz-msgs10` and
-`gz-transport13`), so the Gazebo that loads it must be Harmonic. The package does
-not bundle a model or a world yet; when one is shipped it is installed under
-`share/gazebo-resources/`, which `GZ_SIM_RESOURCE_PATH` already covers.
+`gz-transport13`), so the Gazebo that loads it must be Harmonic. The model the
+converter drives and the world it runs in ship in `share/gazebo-resources/`: the
+public PX4 `x500_gimbal` family (`models/x500_gimbal`, `x500`, `x500_base`,
+`gimbal`) and `worlds/default.sdf`. Gazebo resolves each `model://` URI from the
+`models/` directory that `gz-env.sh` puts on `GZ_SIM_RESOURCE_PATH`, and the
+resources' own README records their upstream, their licences and every local
+deviation.
 
 ## What the shipped plans declare
 
@@ -150,9 +161,9 @@ transport and in the endpoint name the `gz_bridge` agent attaches to.
   (`device_path` `/dev/ttyUSB0`, `baud_rate` `115200`), connected on create;
 - agent `heartbeat` of type `heartbeat_generator`, sending a MAVLink `HEARTBEAT`
   every second so PX4 recognises a MAVLink device;
-- agent `gz_bridge` of type `gz_agent`, bridging `px4_serial` to the `iris` model
-  in the `default` Gazebo world (topic names auto-generated), sensor send-loop at
-  250 Hz.
+- agent `gz_bridge` of type `gz_agent`, bridging `px4_serial` to the `x500_gimbal`
+  model in the `default` Gazebo world (topic names auto-generated), sensor
+  send-loop at 250 Hz.
 
 `user-plan/udp.json` — the PX4 HITL over UDP path: endpoint `px4_udp` of type
 `UdpByteTransport` (local port 14550, remote `127.0.0.1:14540`), the same
@@ -183,10 +194,26 @@ they must be present on the machine that runs the package:
 The Gazebo plugin and resource search paths (`GZ_SIM_SYSTEM_PLUGIN_PATH`,
 `GZ_SIM_RESOURCE_PATH`) are Gazebo's environment, not the hub's. Neither the
 launcher nor `mavlink_hub` nor any of its agents reads or sets them. The
-converter, and later the model and world, are resolved by Gazebo itself in the
-Gazebo process, so the package ships `gz-env.sh` for exactly that process to be
-sourced in. The launcher leaves those variables alone, so whatever the caller
-exported before starting the hub passes through unchanged.
+converter and the demo model/world are resolved by Gazebo itself, in the Gazebo
+process, so the package ships `gz-env.sh` for exactly that process to be sourced
+in. The launcher leaves those variables alone, so whatever the caller exported
+before starting the hub passes through unchanged.
+
+Source it, then start the world it makes resolvable:
+
+```sh
+source gz-env.sh
+gz sim -r share/gazebo-resources/worlds/default.sdf
+```
+
+`gz-env.sh` prepends `GZ_SIM_SYSTEM_PLUGIN_PATH=<package>/gz-plugins` and
+`GZ_SIM_RESOURCE_PATH=<package>/share/gazebo-resources/models`, keeping a value
+the caller already exported after the package's own. It points at the `models/`
+directory rather than at `share/gazebo-resources` because Gazebo resolves
+`model://<name>` against the listed directory itself, not its `models/`
+subdirectory. `share/gazebo-resources/README.md` describes the model, the world,
+the upstream they come from and every local deviation, and lists the resulting
+topic names.
 
 ### Serial link bandwidth
 
@@ -218,11 +245,12 @@ Raise the baud rate or use the USB port when the actuator path does not appear.
 
 ## Relocating
 
-Copy or move the whole directory, including `lib/`, `plugins/` and `gz-plugins/`,
-then run the launcher from the new location and source the moved `gz-env.sh`
-before starting Gazebo. Nothing inside the package refers to its original
-location — the launcher and `gz-env.sh` both derive the package root from their
-own path — so the original can be removed.
+Copy or move the whole directory, including `lib/`, `plugins/`, `gz-plugins/`
+and `share/gazebo-resources/`, then run the launcher from the new location and
+source the moved `gz-env.sh` before starting Gazebo. Nothing inside the package
+refers to its original location — the launcher and `gz-env.sh` both derive the
+package root from their own path — so the original can be removed, and the world
+keeps resolving from the new location.
 
 This package is assembled by `cmake --install` for `-DBUNDLE=px4_hitl_gz`; see the
 `mavlink_hub_package_set` README for how to build and install the bundle.
