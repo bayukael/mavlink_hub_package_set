@@ -1,0 +1,24 @@
+# The px4_hitl_gz Gazebo demo as a self-contained, unattended run.
+#
+# `docker compose up` builds the image (ubuntu:jammy + gz-harmonic), mounts the
+# repository's gazebo-resources tree read-only and starts the `default` world
+# headless. Ctrl-C stops it; Gazebo's unclean shutdown message is expected (see
+# README.md).
+#
+# The resources are mounted rather than baked into the image, so an SDF edit is
+# picked up by the next `docker compose up` with no rebuild.
+services:
+  gazebo:
+    build: .
+    image: px4_hitl_gz-gazebo:local
+    environment:
+      # Mount point of the resource tree below. Gazebo resolves model:// against
+      # the models directory itself, so that is what goes on the resource path.
+      GZ_RESOURCES_ROOT: /gazebo-resources
+      GZ_SIM_RESOURCE_PATH: /gazebo-resources/models
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    volumes:
+      - ../../resources/px4_hitl_gz/gazebo-resources:/gazebo-resources:ro
+    # Default entrypoint arguments: headless server, `default` world.
+    command: ["--headless"]
+    init: true
