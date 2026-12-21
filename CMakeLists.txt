@@ -54,6 +54,7 @@ include("${BUNDLE_DIR}/${BUNDLE}.cmake")
 set(MHP_PACKAGE_ENABLED OFF)
 set(MHP_PACKAGE_INSTALL_EXAMPLES ON)
 set(MHP_PACKAGE_GAZEBO_RESOURCES_DIR "")
+set(MHP_PACKAGE_GZ_ENV "")
 set(MHP_PACKAGE_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/cmake/packages/${BUNDLE}.cmake")
 if(EXISTS "${MHP_PACKAGE_MANIFEST}")
     include("${MHP_PACKAGE_MANIFEST}")
@@ -81,10 +82,11 @@ endif()
 # Self-contained runtime package.
 #
 # When the bundle has a package manifest, `cmake --install` also assembles its
-# runtime package: a small relocatable tree (bin/, lib/, plugins/, config/,
-# user-plan/, a root launcher, and a README) that can be copied and run in place.
-# Set -DMHP_PACKAGE_DIR=<dir> to place it elsewhere (default:
-# <prefix>/package/<bundle>).
+# runtime package: a small relocatable tree (bin/, lib/, plugins/, gz-plugins/
+# when the bundle ships Gazebo plugins, config/, user-plan/, a root launcher, a
+# Gazebo environment script when the bundle ships one, and a README) that can be
+# copied and run in place. Set -DMHP_PACKAGE_DIR=<dir> to place it elsewhere
+# (default: <prefix>/package/<bundle>).
 # ---------------------------------------------------------------------------
 if(MHP_PACKAGE_ENABLED)
     set(MHP_PACKAGE_DIR "${CMAKE_INSTALL_PREFIX}/package/${BUNDLE}" CACHE PATH
@@ -99,10 +101,12 @@ if(MHP_PACKAGE_ENABLED)
         set(MHP_PACKAGE_RESOURCES_DIR \"${MHP_PACKAGE_RESOURCES_DIR}\")
         set(MHP_PACKAGE_LIBRARY_PATTERNS \"${MHP_PACKAGE_LIBRARY_PATTERNS}\")
         set(MHP_PACKAGE_PLUGIN_FILES \"${MHP_PACKAGE_PLUGIN_FILES}\")
+        set(MHP_PACKAGE_GZ_PLUGIN_FILES \"${MHP_PACKAGE_GZ_PLUGIN_FILES}\")
         set(MHP_PACKAGE_CONFIGS \"${MHP_PACKAGE_CONFIGS}\")
         set(MHP_PACKAGE_USER_PLANS \"${MHP_PACKAGE_USER_PLANS}\")
         set(MHP_PACKAGE_LAUNCHER \"${MHP_PACKAGE_LAUNCHER}\")
         set(MHP_PACKAGE_GAZEBO_RESOURCES_DIR \"${MHP_PACKAGE_GAZEBO_RESOURCES_DIR}\")
+        set(MHP_PACKAGE_GZ_ENV \"${MHP_PACKAGE_GZ_ENV}\")
         set(MHP_PACKAGE_README \"${MHP_PACKAGE_README}\")
         include(\"${CMAKE_CURRENT_SOURCE_DIR}/cmake/make_runtime_package.cmake\")
     ")

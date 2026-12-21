@@ -27,8 +27,8 @@ mavlink_hub_package_set/
 │       └── px4_hitl_gz.cmake  # package manifest of the PX4 HITL bundle
 ├── resources/
 │   ├── minimal/            # default app config + user plan, launcher, package README
-│   └── px4_hitl_gz/        # config/user-plan templates, launcher, package README,
-│       │                   # and the demo Gazebo resources
+│   └── px4_hitl_gz/        # config/user-plan templates, launcher, gz-env.sh,
+│       │                   # package README, and the demo Gazebo resources
 │       └── gazebo-resources/  # the x500_gimbal model family + the default world
 ├── test/
 │   ├── comm-only/          # integration test for the comm-only bundle
@@ -52,7 +52,7 @@ the package replaces the example resources for those bundles.
 | `deps` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk` | Dependency-only. No plugins, no Gazebo/serial pieces, no runnable app. |
 | `minimal` | `byte_transport`, `mavlink_endpoint`, `mavlink_hub_sdk`, `mavlink_hub` | The runnable minimal `mavlink_hub` app (installed) plus a relocatable runtime package under `<prefix>/package/minimal/`. No plugins, no Gazebo/serial pieces. |
 | `comm-only` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_presence_monitor` | The **communications-only** bundle: the runnable `mavlink_hub` plus the real serial/UDP transports and the two MAVLink-traffic agent plugins, **Gazebo-free** (no `mavlink_hub_gz_agent`). The vehicle for the `test/comm-only/` integration test. |
-| `px4_hitl_gz` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_gz_agent`, `mavlink_hub_presence_monitor` | The complete MAVLink/Gazebo bridge for PX4 HITL: everything `comm-only` ships plus the `gz_agent` and the Gazebo pieces, plus a relocatable runtime package under `<prefix>/package/px4_hitl_gz/` that carries the hub, all five plugins, one config per HITL link (serial and UDP), a launcher, and the demo Gazebo resources (`share/gazebo-resources/`: the `x500_gimbal` model family and the `default` world). It also carries the `presence_monitor`, so it stays in lockstep with `comm-only`. Requires the Gazebo Harmonic-era system packages to build `mavlink_hub_gz_agent`. |
+| `px4_hitl_gz` | `byte_transport`, `serial_device`, `mavlink_endpoint`, `mavlink_hub_sdk`, `udp_byte_transport`, `serial_byte_transport`, `mavlink_hub`, `mavlink_hub_heartbeat_generator`, `mavlink_hub_gz_agent`, `mavlink_hub_presence_monitor`, `gz_double_v_bridge` | The complete MAVLink/Gazebo bridge for PX4 HITL: everything `comm-only` ships plus the `gz_agent`, the Gazebo-side actuator converter (`gz_double_v_bridge`), plus a relocatable runtime package under `<prefix>/package/px4_hitl_gz/` that carries the hub, all five hub plugins, the converter under `gz-plugins/`, one config per HITL link (serial and UDP), a launcher, `gz-env.sh` for the shell that starts Gazebo, and the demo Gazebo resources (`share/gazebo-resources/`: the `x500_gimbal` model family and the `default` world). It also carries the `presence_monitor`, so it stays in lockstep with `comm-only`. Requires the Gazebo Harmonic-era system packages to build `mavlink_hub_gz_agent` and `gz_double_v_bridge`. |
 
 ## Requirements
 
@@ -63,9 +63,11 @@ the package replaces the example resources for those bundles.
   dependencies; on Debian/Ubuntu install the `libgtest-dev` package, providing
   `/usr/lib/x86_64-linux-gnu/cmake/GTest`)
 - For `-DBUNDLE=px4_hitl_gz` only: the Gazebo Harmonic-era system packages that
-  `mavlink_hub_gz_agent` finds with `find_package` — `gz-cmake3`, `gz-msgs10`,
-  `gz-transport13` and `sdformat14` — plus `gz-sim8` on the machine that runs the
-  package
+  `mavlink_hub_gz_agent` and `gz_double_v_bridge` find with `find_package` —
+  `gz-cmake3`, `gz-common5`, `gz-msgs10`, `gz-transport13`, `gz-plugin2` (with the
+  `register` component) and `sdformat14` — plus `gz-sim8`, i.e. Gazebo Harmonic
+  itself, on the machine that runs the package. Gazebo is a system dependency and
+  is never bundled into the package.
 - Network access to GitHub (repos are cloned at configure time)
 
 ## Building a bundle
@@ -225,17 +227,21 @@ Gazebo/serial pieces:
 8. **mavlink_hub_heartbeat_generator** — the `heartbeat_generator` agent plugin (`libmavlink_hub_heartbeat_generator.so`)
 9. **mavlink_hub_gz_agent** — the `gz_agent` agent plugin (`libmavlink_hub_gz_agent.so`)
 10. **mavlink_hub_presence_monitor** — the `presence_monitor` agent plugin (`libmavlink_hub_presence_monitor.so`)
+11. **gz_double_v_bridge** — the Gazebo system plugin (`libpendarlab-gz_double_v_bridge.so`, loaded as `pendarlab::plugin::gz::DoubleVBridge`) that converts the `gz_agent`'s `gz::msgs::Double_V` actuator output into rotor (`gz::msgs::Actuators`) and servo (`gz::msgs::Double`) commands
 
 The transport libraries and agent plugins are installed into `<prefix>/lib`, and
 `cmake --install` assembles the bundle's **self-contained, relocatable runtime
-package** at `<prefix>/package/px4_hitl_gz/` from them:
+package** at `<prefix>/package/px4_hitl_gz/` from them (the converter also lands
+in `<prefix>/lib`, and is copied under `gz-plugins/`):
 
 ```text
 <prefix>/package/px4_hitl_gz/
-├── mavlink_hub             launcher (run this)
+├── mavlink_hub             launcher (run this to start the hub)
+├── gz-env.sh               source this before starting Gazebo
 ├── bin/mavlink_hub         the hub executable
 ├── lib/                    the hub's runtime libraries
 ├── plugins/                the three agent plugins and the two transports
+├── gz-plugins/             the actuator converter plugin
 ├── config/default.json     default app config — applies user-plan/serial.json
 ├── config/udp.json         the same for user-plan/udp.json
 ├── user-plan/serial.json   PX4 HITL over serial/USB
@@ -254,13 +260,9 @@ package replaces them.
 `share/gazebo-resources/` holds the vendored public PX4 `x500_gimbal` model
 family (`x500_gimbal`, `x500`, `x500_base`, `gimbal`) and the `default` world,
 copied verbatim from `resources/px4_hitl_gz/gazebo-resources/`. Gazebo — not the
-hub — reads them, through `GZ_SIM_RESOURCE_PATH` set to their `models/`
-directory, so the package itself neither loads nor configures them:
-
-```sh
-export GZ_SIM_RESOURCE_PATH=<package>/share/gazebo-resources/models
-gz sim -r <package>/share/gazebo-resources/worlds/default.sdf
-```
+hub — reads them, and `gz-env.sh` is what points it at them (`source` it, then
+`gz sim -r share/gazebo-resources/worlds/default.sdf` from the package root), so
+the package itself neither loads nor configures them.
 
 The tree's own README records its upstream (PX4-gazebo-models at `e5997f4`), the
 licences it redistributes and every local deviation; the model and world carry
@@ -307,11 +309,29 @@ package root as its working directory, prepends the package's `lib/` and
 `plugins/` to `LD_LIBRARY_PATH`, and execs the binary, so it works from any
 working directory and after the directory is copied or moved. It sets nothing
 Gazebo-side: the plugin and resource search paths belong to the process that
-starts Gazebo, not to the hub. See
+starts Gazebo, not to the hub.
+
+Gazebo is prepared by `gz-env.sh`, which is sourced in the shell (or container
+entrypoint, or service unit) that starts Gazebo:
+
+```sh
+cd <prefix>/package/px4_hitl_gz
+source gz-env.sh
+gz sim -r share/gazebo-resources/worlds/default.sdf
+```
+
+It resolves the package root from its own location and prepends
+`GZ_SIM_SYSTEM_PLUGIN_PATH=<package>/gz-plugins` and
+`GZ_SIM_RESOURCE_PATH=<package>/share/gazebo-resources/models` (the `models/`
+directory, because Gazebo resolves `model://<name>` against the listed directory
+itself), keeping any value the caller already had. The plugin is loaded only where a world's `<plugin>` element
+names `libpendarlab-gz_double_v_bridge.so`; the search path alone loads nothing.
+Source order relative to the hub does not matter. Executing `gz-env.sh` instead of
+sourcing it prints how to source it and exits non-zero. See
 [`resources/px4_hitl_gz/README.md`](resources/px4_hitl_gz/README.md) for the
-package documentation: layout, config selection, the plans, how to add plugins or
-configs, relocation, the Gazebo Harmonic runtime requirement and the serial-link
-bandwidth caveat.
+package documentation: layout, config selection, the plans, the Gazebo side, how
+to add plugins or configs, relocation, the Gazebo Harmonic runtime requirement and
+the serial-link bandwidth caveat.
 
 ## Bundle mechanism
 
@@ -364,24 +384,36 @@ A bundle that should also produce a self-contained runtime package adds a
 manifest `cmake/packages/<bundle>.cmake` and nothing else: it sets
 `MHP_PACKAGE_ENABLED ON` and names the resource directory, the runtime library
 allowlist (`MHP_PACKAGE_LIBRARY_PATTERNS`, glob patterns under `<prefix>/lib`), the
-plugin files (`MHP_PACKAGE_PLUGIN_FILES`, exact names under `<prefix>/lib`), the
+hub plugin files (`MHP_PACKAGE_PLUGIN_FILES`, exact names under `<prefix>/lib`,
+shipped under `plugins/`), the Gazebo plugin files
+(`MHP_PACKAGE_GZ_PLUGIN_FILES`, exact names under `<prefix>/lib`, shipped under
+`gz-plugins/`; the directory is created only when the list is non-empty), the
 configs and user plans to generate (`MHP_PACKAGE_CONFIGS`,
 `MHP_PACKAGE_USER_PLANS`; `<name>.json.in` templates are substituted, plain
-`<name>.json` files are copied), the launcher and the README. A bundle that ships
-Gazebo models or worlds also names their source tree
+`<name>.json` files are copied), the launcher, the optional Gazebo environment
+script (`MHP_PACKAGE_GZ_ENV`, copied as a program so it stays executable) and the
+README. A bundle that ships Gazebo models or worlds also names their source tree
 (`MHP_PACKAGE_GAZEBO_RESOURCES_DIR`), which the engine copies verbatim into
-`share/gazebo-resources/`; it is the only content allowed under `share/`. The engine
-`cmake/make_runtime_package.cmake` assembles `<prefix>/package/<bundle>/`
-(default, overridable with `-DMHP_PACKAGE_DIR=<dir>`) at install time, clearing and
-regenerating it, and it fails the install if a configured library or plugin is
-missing or if a shipped text file still contains `<PREFIX>` or the install
+`share/gazebo-resources/`; it is the only content allowed under `share/`. The
+engine `cmake/make_runtime_package.cmake` assembles `<prefix>/package/<bundle>/`
+(default, overridable with `-DMHP_PACKAGE_DIR=<dir>`) at install time, clearing
+and regenerating it, and it fails the install if a configured library or plugin
+is missing or if a shipped text file still contains `<PREFIX>` or the install
 prefix. Set `MHP_PACKAGE_INSTALL_EXAMPLES OFF` when the package replaces the
 bundle's example resources, so nothing is installed under
 `<prefix>/share/mavlink_hub_package_set/<bundle>/`.
 
+The two plugin lists are deliberately separate: `plugins/` is what `mavlink_hub`
+`dlopen`s by path from its config, while `gz-plugins/` is what a Gazebo process
+discovers through `GZ_SIM_SYSTEM_PLUGIN_PATH`. A package that ships Gazebo plugins
+therefore also ships a source-only environment script (the `MHP_PACKAGE_GZ_ENV`
+file, e.g. `gz-env.sh`) that roots that variable, and the resource search path,
+at the package directory resolved from the script's own location.
+
 The package itself is documented by the README that the manifest names; keep it
-prefix-free and describe the layout, the run and config selection, relocation and
-any external runtime requirement.
+prefix-free and describe the layout, the run and config selection, relocation,
+the Gazebo side (how to source the environment script and what it exports) and any
+external runtime requirement.
 
 Example skeleton:
 
