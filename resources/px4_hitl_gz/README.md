@@ -173,6 +173,7 @@ The Gazebo side is **not** bundled: `mavlink_hub_gz_agent` and the
 `gz_double_v_bridge` converter link the Gazebo Harmonic-era system libraries, so
 they must be present on the machine that runs the package:
 
+- `gz-common5` — by the converter (a direct link; Gazebo Harmonic also brings it)
 - `gz-msgs10` — by the `gz_agent` and the converter
 - `gz-transport13` — by the `gz_agent` and the converter
 - `sdformat14` — by the `gz_agent`
