@@ -6,19 +6,21 @@
 #
 #     <prefix>/package/px4_hitl_gz/
 #     ├── mavlink_hub             launcher
+#     ├── gz-env.sh               source this before starting Gazebo
 #     ├── bin/mavlink_hub
 #     ├── lib/                    the hub's runtime libraries
 #     ├── plugins/                the three agent plugins and two transports
+#     ├── gz-plugins/             the Gazebo actuator converter plugin
 #     ├── config/default.json     applies user-plan/serial.json
 #     ├── config/udp.json         applies user-plan/udp.json
 #     ├── user-plan/serial.json   PX4 HITL over serial/USB
 #     ├── user-plan/udp.json      PX4 HITL over UDP
 #     └── README.md
 #
-# No gz-plugins/ and no model or world yet: those arrive with the Gazebo converter
-# and the demo world, which install into gz-plugins/ and share/gazebo-resources/.
-# The launcher is hub-only and does not set Gazebo's environment; those variables
-# are set in the process that starts Gazebo.
+# No model or world yet: those arrive with the demo world and install into
+# share/gazebo-resources/. gz-env.sh already points GZ_SIM_RESOURCE_PATH there.
+# The launcher is hub-only and does not set Gazebo's environment; gz-env.sh is
+# what prepares the process that starts Gazebo.
 
 set(MHP_PACKAGE_ENABLED ON)
 set(MHP_PACKAGE_NAME "px4_hitl_gz")
@@ -37,7 +39,9 @@ set(MHP_PACKAGE_LIBRARY_PATTERNS
   "libpendarlab-serial_device.so*"
 )
 
-# The bundle's agent plugins and transports, by exact file name.
+# The bundle's agent plugins and transports, by exact file name. mavlink_hub
+# dlopens these from plugins/ through its config, so they are not searchable by
+# Gazebo.
 set(MHP_PACKAGE_PLUGIN_FILES
   "libmavlink_hub_heartbeat_generator.so"
   "libmavlink_hub_gz_agent.so"
@@ -45,6 +49,22 @@ set(MHP_PACKAGE_PLUGIN_FILES
   "libpendarlab-serial_byte_transport.so"
   "libpendarlab-udp_byte_transport.so"
 )
+
+# The Gazebo-side actuator converter, by exact file name, shipped under
+# gz-plugins/. Gazebo discovers that directory through GZ_SIM_SYSTEM_PLUGIN_PATH
+# (which gz-env.sh exports) and loads the library only where a world's <plugin>
+# element names it. The repository installs a plain, unversioned
+# libpendarlab-gz_double_v_bridge.so into <prefix>/lib, so the plain file is all
+# that is shipped: no soname chain, and its headers stay in the prefix, not in
+# the package.
+set(MHP_PACKAGE_GZ_PLUGIN_FILES
+  "libpendarlab-gz_double_v_bridge.so"
+)
+
+# The sourceable Gazebo environment script: it roots GZ_SIM_SYSTEM_PLUGIN_PATH at
+# gz-plugins/ and GZ_SIM_RESOURCE_PATH at share/gazebo-resources/ (where the demo
+# model and world land later) and is copied as a program so it stays executable.
+set(MHP_PACKAGE_GZ_ENV "gz-env.sh")
 
 # One config per plan. config/default.json applies the serial plan (the PX4 HITL
 # link this bundle is built for); config/udp.json selects the UDP plan instead.

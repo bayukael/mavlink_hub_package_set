@@ -8,16 +8,20 @@
 #     ├── bin/mavlink_hub            the installed hub executable
 #     ├── lib/                       the hub's runtime libraries, allowlisted
 #     ├── plugins/                   the bundle's agent and transport plugins
+#     ├── gz-plugins/                the bundle's Gazebo system plugins (when any)
 #     ├── config/                    generated application configs
 #     ├── user-plan/                 generated user plans
 #     ├── mavlink_hub                launcher
+#     ├── gz-env.sh                  Gazebo environment script (when the manifest
+#     │                              names one); sourced, never executed
 #     └── README.md
 #
 # One engine serves every bundle: the bundle-specific input comes from a package
 # manifest (`cmake/packages/<bundle>.cmake`), which the top-level CMakeLists.txt
 # includes and passes on through the `install(CODE)` block. The manifest names the
-# source resource directory, the library allowlist, the plugin list, the configs
-# and user plans to generate, the launcher and the README.
+# source resource directory, the library allowlist, the hub plugin list, the
+# Gazebo plugin list, the configs and user plans to generate, the launcher, the
+# Gazebo environment script and the README.
 #
 # Expected input variables (passed by the including install(CODE) block):
 #   MHP_PREFIX                   install prefix the bundle installed into
@@ -25,10 +29,13 @@
 #   MHP_PACKAGE_NAME             bundle name, for messages only
 #   MHP_PACKAGE_RESOURCES_DIR    resources/<bundle> in the package-set source
 #   MHP_PACKAGE_LIBRARY_PATTERNS glob patterns, relative to <prefix>/lib
-#   MHP_PACKAGE_PLUGIN_FILES     plugin file names, relative to <prefix>/lib
+#   MHP_PACKAGE_PLUGIN_FILES     hub plugin file names, relative to <prefix>/lib
+#   MHP_PACKAGE_GZ_PLUGIN_FILES  Gazebo plugin file names, relative to <prefix>/lib
 #   MHP_PACKAGE_CONFIGS          config names (<name>.json[.in] under config/)
 #   MHP_PACKAGE_USER_PLANS       user-plan names (<name>.json[.in] under user-plan/)
 #   MHP_PACKAGE_LAUNCHER         launcher file name in the resources directory
+#   MHP_PACKAGE_GZ_ENV           Gazebo environment script name in the resources
+#                                directory (optional)
 #   MHP_PACKAGE_README           README file name in the resources directory
 #
 # The package directory is cleared first and nothing outside it is written, so
@@ -132,6 +139,38 @@ foreach(_plugin IN LISTS MHP_PACKAGE_PLUGIN_FILES)
   endif()
 endforeach()
 
+# ---------------------------------------------------------------------------
+# Gazebo system plugins, in their own directory and from their own list. Two
+# lists, because the two loaders are not interchangeable: mavlink_hub dlopens
+# plugins/ by path from its config, while Gazebo discovers gz-plugins/ itself
+# through GZ_SIM_SYSTEM_PLUGIN_PATH (exported by the package's gz-env.sh). A
+# separate destination keeps a hub plugin and a Gazebo plugin that one side must
+# not load out of the other's directory. The same hygiene as plugins/ applies:
+# exact file names, required, copied by content, idempotent regeneration. The
+# directory exists only when the bundle ships plugins for it, so a bundle without
+# Gazebo plugins keeps exactly the layout it had.
+# ---------------------------------------------------------------------------
+if(MHP_PACKAGE_GZ_PLUGIN_FILES)
+  set(_package_gz_plugins "${_package}/gz-plugins")
+  file(MAKE_DIRECTORY "${_package_gz_plugins}")
+  foreach(_gz_plugin IN LISTS MHP_PACKAGE_GZ_PLUGIN_FILES)
+    if(NOT EXISTS "${_prefix}/lib/${_gz_plugin}")
+      message(FATAL_ERROR
+        "Cannot build the ${MHP_PACKAGE_NAME} package: '${_prefix}/lib/${_gz_plugin}' "
+        "does not exist. Rebuild the ${MHP_PACKAGE_NAME} bundle.")
+    endif()
+    execute_process(
+      COMMAND "${CMAKE_COMMAND}" -E copy
+        "${_prefix}/lib/${_gz_plugin}" "${_package_gz_plugins}/${_gz_plugin}"
+      RESULT_VARIABLE _gz_plugin_copy_result)
+    if(NOT _gz_plugin_copy_result EQUAL 0)
+      message(FATAL_ERROR
+        "Cannot build the ${MHP_PACKAGE_NAME} package: copying "
+        "'${_prefix}/lib/${_gz_plugin}' failed (${_gz_plugin_copy_result}).")
+    endif()
+  endforeach()
+endif()
+
 # The hub executable keeps its executable bit.
 file(INSTALL DESTINATION "${_package}/bin" TYPE EXECUTABLE FILES "${_hub}")
 
@@ -184,23 +223,33 @@ foreach(_plan IN LISTS MHP_PACKAGE_USER_PLANS)
   list(APPEND _generated "${_destination}")
 endforeach()
 
-# Launcher and README are copied verbatim; they are written prefix-free.
+# Launcher, Gazebo environment script and README are copied verbatim; they are
+# written prefix-free. The launcher and gz-env.sh are programs, so their
+# executable bit survives the copy.
 file(INSTALL DESTINATION "${_package}" TYPE PROGRAM
   FILES "${MHP_PACKAGE_RESOURCES_DIR}/${MHP_PACKAGE_LAUNCHER}")
+if(MHP_PACKAGE_GZ_ENV)
+  file(INSTALL DESTINATION "${_package}" TYPE PROGRAM
+    FILES "${MHP_PACKAGE_RESOURCES_DIR}/${MHP_PACKAGE_GZ_ENV}")
+endif()
 file(INSTALL DESTINATION "${_package}" TYPE FILE
   FILES "${MHP_PACKAGE_RESOURCES_DIR}/${MHP_PACKAGE_README}")
 
 # ---------------------------------------------------------------------------
 # Guard: no text file in the package may refer to the install prefix, a
 # <PREFIX> placeholder, or the build tree. The files checked here are every
-# text file the package carries (the launcher, the README, the generated configs
-# and user plans); the binary and library files are not text.
+# text file the package carries (the launcher, the Gazebo environment script, the
+# README, the generated configs and user plans); the binary and library files are
+# not text.
 # ---------------------------------------------------------------------------
 set(_text_files
   "${_package}/${MHP_PACKAGE_LAUNCHER}"
   "${_package}/${MHP_PACKAGE_README}"
   ${_generated}
 )
+if(MHP_PACKAGE_GZ_ENV)
+  list(APPEND _text_files "${_package}/${MHP_PACKAGE_GZ_ENV}")
+endif()
 foreach(_text_file IN LISTS _text_files)
   file(READ "${_text_file}" _text)
   if(_text MATCHES "<PREFIX>")

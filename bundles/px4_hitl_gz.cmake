@@ -1,10 +1,11 @@
 # px4_hitl_gz.cmake — the PX4 HITL plugin bundle
 #
 # Aggregates the full MAVLink/Gazebo bridge needed to run PX4 in Hardware-In-The-
-# Loop (HITL) with Gazebo: the mavlink_hub app, its dependencies, and every
-# plugin that the bridge needs (heartbeat generator, UDP transport, gz_agent,
-# serial transport/device). Everything is built together, in dependency order,
-# into the bundle's single install prefix:
+# Loop (HITL) with Gazebo: the mavlink_hub app, its dependencies, every plugin
+# that the bridge needs (heartbeat generator, UDP transport, gz_agent, serial
+# transport/device), and the Gazebo-side actuator converter that turns the
+# gz_agent's Double_V output into rotor/servo commands. Everything is built
+# together, in dependency order, into the bundle's single install prefix:
 #
 #     byte_transport
 #        ├──> mavlink_endpoint ──> mavlink_hub_sdk ──> mavlink_hub
@@ -13,6 +14,7 @@
 #        ├──> mavlink_hub_gz_agent           (plugin)
 #        └──> mavlink_hub_presence_monitor   (plugin)
 #     serial_device ──> serial_byte_transport
+#     gz_double_v_bridge  (Gazebo system plugin, no mavlink_hub dependency)
 #
 # This bundle is distinct from the minimal mavlink_hub bundle (bundles/minimal.cmake):
 # it is the complete assembled bridge, including the plugins (heartbeat generator,
@@ -24,9 +26,13 @@
 # dlopen them from the prefix; `cmake --install` then assembles the bundle's
 # self-contained runtime package (default <prefix>/package/px4_hitl_gz/, see
 # cmake/packages/px4_hitl_gz.cmake), which ships those plugins under plugins/ and
-# references them from its generated configs. The gz_agent additionally requires
-# the Gazebo Harmonic-era system packages (gz-cmake3, gz-msgs10, gz-transport13,
-# sdformat14), which are found via find_package at configure time.
+# references them from its generated configs. The gz_agent and the
+# gz_double_v_bridge converter additionally require the Gazebo Harmonic-era system
+# packages (gz-cmake3, gz-common5, gz-msgs10, gz-transport13, gz-plugin2,
+# gz-sim8, sdformat14), which are found via find_package at configure time.
+# Gazebo itself is never bundled: gz_double_v_bridge ships as gz-plugins/ inside
+# the runtime package and is loaded by the Gazebo process, which the package's
+# gz-env.sh points at it.
 
 include("${CMAKE_CURRENT_LIST_DIR}/common/MakeDependency.cmake")
 
@@ -126,4 +132,18 @@ add_mhp_dependency(mavlink_hub_presence_monitor
     GIT_TAG main
     DEPENDS mavlink_hub_sdk
     INSTALL_COPY libmavlink_hub_presence_monitor.so
+)
+
+# gz_double_v_bridge — the Gazebo system plugin that consumes what the gz_agent
+# publishes: it converts gz::msgs::Double_V from <model>/command/raw_actuators
+# into gz::msgs::Actuators (rotor velocities) and gz::msgs::Double (servo
+# positions), applying the model SDF's per-channel scale, offset and channel
+# maps. It is not a mavlink_hub plugin and has no dependency on this ecosystem,
+# so it builds on its own. It links the Gazebo Harmonic system libraries and
+# installs libpendarlab-gz_double_v_bridge.so into <prefix>/lib (plus headers,
+# which the runtime package does not ship); the package carries that library
+# under gz-plugins/, where the Gazebo process loads it.
+add_mhp_dependency(gz_double_v_bridge
+    GIT_REPOSITORY https://github.com/bayukael/gz_double_v_bridge.git
+    GIT_TAG main
 )
