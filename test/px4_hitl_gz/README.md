@@ -35,8 +35,11 @@ separately against a bundle install prefix, and it needs the hub, not Gazebo.
 
 - Docker (with the compose plugin) on the machine that runs the demo.
 - Network access while the image is built (the OSRF apt repository).
-- A display only for the GUI mode. The headless mode needs none, and no GPU: the
-  image carries software OpenGL (`libgl1-mesa-dri`).
+- A display only for the GUI mode; the headless mode needs none.
+- An NVIDIA GPU with the
+  [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+  for the hardware-rendering default in `docker-compose.yml`. Without one, the
+  demo still runs: see [Rendering](#rendering).
 - No autopilot, no hub and no hardware. The kit runs Gazebo alone; the `gz_agent`
   runs on the host side when the full loop is assembled.
 
@@ -173,6 +176,66 @@ only produces images if something subscribes and requests them.
 In the GUI the model is at the world origin, upright, sitting on the ground with
 no motors turning; without motor commands it stays there.
 
+## Rendering
+
+The four HIL sensors (IMU, air pressure, magnetometer, NavSat) do not render
+anything, so the demo passes with no GPU at all. The gimbal camera does render,
+and `docker-compose.yml` asks for the host's NVIDIA GPU so that it renders in
+hardware:
+
+```yaml
+gpus: all
+environment:
+  NVIDIA_DRIVER_CAPABILITIES: all
+  __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+  LIBGL_ALWAYS_SOFTWARE: "0"
+```
+
+Each line has a job:
+
+- `gpus: all` — the Compose form of `docker run --gpus all`. It needs the
+  [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
+  on the host and nothing in `/etc/docker/daemon.json`. (`runtime: nvidia` would
+  be the literal `--runtime=nvidia` equivalent, but it also requires the runtime
+  to be registered in the daemon, which needs a Docker restart.)
+- `NVIDIA_DRIVER_CAPABILITIES: all` — the default is `compute,utility`, which
+  carries no GL/EGL libraries; `all` adds `graphics`, which ogre2 needs.
+- `__EGL_VENDOR_LIBRARY_FILENAMES` — the actual fix for
+  `libEGL warning: egl: failed to create dri2 screen`. Both Mesa
+  (`50_mesa.json`) and the NVIDIA driver (`10_nvidia.json`) register a GLVND EGL
+  vendor, and GLVND picks Mesa's, which tries to open a DRI2/DRM screen and fails
+  in a container. Naming only the NVIDIA vendor file makes the offscreen EGL
+  context the GPU one.
+- `LIBGL_ALWAYS_SOFTWARE: "0"` — the image sets it to `1` and the entrypoint
+  defaults it to `1` (`${LIBGL_ALWAYS_SOFTWARE:-1}`), so `"0"` is what stops
+  llvmpipe from being forced.
+
+The `dri2` warning shows up on the host too whenever Mesa is the EGL vendor; it
+is not specific to the container and not a fault of the world.
+
+To check what a run actually got, look at which EGL library the Gazebo process
+mapped — this is the ground truth, not the absence of warnings:
+
+```sh
+docker compose up -d
+docker compose exec gazebo sh -c \
+  'for p in $(pgrep -f "gz sim"); do grep -oE "libEGL_(nvidia|mesa)[^ ]*" /proc/$p/maps; done | sort -u'
+```
+
+`libEGL_nvidia.so.*` alone means hardware; a `libEGL_mesa.so.*` line means it fell
+back to software. The camera can be checked from the outside as well:
+
+```sh
+docker compose exec gazebo gz topic -e -n 3 \
+  -t /world/default/model/x500_gimbal/link/camera_link/sensor/camera/image
+```
+
+To run on software rendering instead (no NVIDIA GPU, or a machine where the
+toolkit is not installed), remove the `gpus: all` line and the
+`__EGL_VENDOR_LIBRARY_FILENAMES` and `NVIDIA_DRIVER_CAPABILITIES` variables, and
+set `LIBGL_ALWAYS_SOFTWARE: "1"`. Everything except the camera's frame rate is
+unchanged.
+
 ## Cautions
 
 - **The resources must be mounted, not copied.** `docker-compose.yml` mounts
@@ -186,9 +249,12 @@ no motors turning; without motor commands it stays there.
   down, and may exit non-zero on Ctrl-C. That is recorded as environment risk
   R-03 in `artifacts/MHS-22-px4-hitl-gz-test-path.md`; treat it as an environment
   deviation, not as a failure of this world or model.
-- **Software rendering.** In the container the `Sensors` system uses software
-  OpenGL (`libgl1-mesa-dri`); `libEGL` warnings about `dri2` are normal there and
-  do not affect the four HIL sensors, which need no rendering.
+- **Rendering falls back to software silently.** The GPU lines in
+  `docker-compose.yml` are the only thing that turns hardware rendering on; if
+  the toolkit is missing, Compose fails loudly (`could not select device driver
+  "" with capabilities: [[gpu]]`), but a misconfigured EGL vendor list degrades to
+  llvmpipe with only a `libEGL` warning. [`Rendering`](#rendering) says how to
+  check which one you got.
 - **`gz_frame_id` warnings are expected.** The models carry Gazebo's
   `<gz_frame_id>` extension, which plain SDF parsing reports as an unknown
   element; Gazebo itself reads it and stamps the sensor messages' `frame_id` with

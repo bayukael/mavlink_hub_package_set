@@ -7,16 +7,40 @@
 #
 # The resources are mounted rather than baked into the image, so an SDF edit is
 # picked up by the next `docker compose up` with no rebuild.
+#
+# Rendering runs on the host's NVIDIA GPU (see "Rendering" in README.md). The
+# GPU request is a convenience for the camera, not a requirement of the demo:
+# the four HIL sensors need no rendering at all.
 services:
   gazebo:
     build: .
     image: px4_hitl_gz-gazebo:local
+    # Hardware rendering through the host's NVIDIA GPU. `gpus: all` is the
+    # Compose form of `docker run --gpus all` and needs only the NVIDIA
+    # container toolkit on the host; it is preferred over `runtime: nvidia`,
+    # which additionally needs the runtime registered in the Docker daemon.
+    #
+    # On a machine without an NVIDIA GPU, replace `gpus: all` with a comment and
+    # set LIBGL_ALWAYS_SOFTWARE back to "1": the image also carries software
+    # OpenGL (`libgl1-mesa-dri`) and the demo runs fine on llvmpipe.
+    gpus: all
     environment:
       # Mount point of the resource tree below. Gazebo resolves model:// against
       # the models directory itself, so that is what goes on the resource path.
       GZ_RESOURCES_ROOT: /gazebo-resources
       GZ_SIM_RESOURCE_PATH: /gazebo-resources/models
-      LIBGL_ALWAYS_SOFTWARE: "1"
+      # The default capability set is compute,utility, which has no GL/EGL in
+      # it; Gazebo's ogre2 needs graphics, so ask for everything.
+      NVIDIA_DRIVER_CAPABILITIES: all
+      # Mesa's EGL and the NVIDIA EGL vendor library both install a GLVND
+      # vendor file, and Gazebo's offscreen context then picks Mesa's, which
+      # cannot open a DRI2 screen in a container ("libEGL warning: egl: failed
+      # to create dri2 screen"). Limiting the vendor list to NVIDIA's file makes
+      # the EGL context the GPU one. Drop this line together with `gpus: all`.
+      __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+      # "0" keeps the image default (and the entrypoint's
+      # ${LIBGL_ALWAYS_SOFTWARE:-1}) from forcing llvmpipe.
+      LIBGL_ALWAYS_SOFTWARE: "0"
     volumes:
       - ../../resources/px4_hitl_gz/gazebo-resources:/gazebo-resources:ro
     # Default entrypoint arguments: headless server, `default` world.
