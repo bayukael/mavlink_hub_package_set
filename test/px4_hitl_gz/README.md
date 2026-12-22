@@ -1,9 +1,9 @@
 # px4_hitl_gz Gazebo demo test kit
 
 This `test/px4_hitl_gz/` folder holds the **test kit** for the Gazebo half of the
-`px4_hitl_gz` bundle: a container that runs the bundle's demo world, and the
-entrypoint that starts it. It is not part of the runtime package and it changes
-nothing that is installed.
+`px4_hitl_gz` bundle: a container that runs the bundle's demo world, the
+entrypoint that starts it, and the check that proves the model and its sensors.
+It is not part of the runtime package and it changes nothing that is installed.
 
 The demo is the public PX4 `x500_gimbal` model family (an x500 airframe with a
 three-axis camera gimbal) in a world named `default`, shipped by the bundle under
@@ -12,24 +12,28 @@ three-axis camera gimbal) in a world named `default`, shipped by the bundle unde
 instead of baking it into the image, so an SDF edit needs no image rebuild and
 the SDF stays the single source of truth.
 
-Nothing here argues about pass or fail: this kit runs the world and leaves the
-observation to a human or to a later check script. What a run is expected to show
-is listed below and in
+The kit still argues nothing about pass or fail: [`check-model.sh`](#model-check)
+collects the fixture evidence (rates, motion, the resolved Gazebo version) and a
+human reads it. What a run is expected to show is listed below and in
 [`resources/px4_hitl_gz/gazebo-resources/README.md`](../../resources/px4_hitl_gz/gazebo-resources/README.md).
 
 ## Layout
 
 ```
 test/px4_hitl_gz/
-├── README.md            # this file
-├── Dockerfile           # ubuntu:jammy + gz-harmonic (OSRF apt repository)
-├── entrypoint.sh        # prepares Gazebo's environment, runs `gz sim -r` on the world
-├── docker-compose.yml   # four run modes; see "How to run"
-└── fake-autopilot/      # the MAVLink HIL test double (a separate CMake project)
+├── README.md              # this file
+├── Dockerfile             # ubuntu:jammy + gz-harmonic (OSRF apt repository)
+├── entrypoint.sh          # prepares Gazebo's environment, runs `gz sim -r` on the world
+├── check-model.sh         # the fixture check: actuate the model, capture rates and pose
+├── run-model-check.sh     # host wrapper: up, exec the check, copy the evidence, down
+├── docker-compose.yml     # four run modes; see "How to run"
+└── fake-autopilot/        # the MAVLink HIL test double (a separate CMake project)
 ```
 
-`fake-autopilot/` is not used by this kit: it is the HIL test double, built
-separately against a bundle install prefix, and it needs the hub, not Gazebo.
+`entrypoint.sh` and `check-model.sh` are mounted into the container at run time,
+never copied into the image; `run-model-check.sh` runs on the host. `fake-autopilot/`
+is not used by this kit: it is the HIL test double, built separately against a
+bundle install prefix, and it needs the hub, not Gazebo.
 
 ## Requirements
 
@@ -57,9 +61,10 @@ docker compose build
 ```
 
 That is the whole build: the image contains Gazebo Harmonic and no repository
-content. The world, the models, their meshes and `entrypoint.sh` are mounted at
-run time read-only, so an SDF or entrypoint edit takes effect on the next `up`
-with no rebuild, and the build works from a clean clone.
+content. The world, the models, their meshes, `entrypoint.sh` and
+`check-model.sh` are mounted at run time read-only, so an SDF, entrypoint or
+check edit takes effect on the next `up` with no rebuild, and the build works
+from a clean clone.
 
 ## How to run
 
@@ -90,8 +95,11 @@ Every command that inspects a run takes the same service name, e.g.
 SVC=gazebo-headless-no-gpu
 docker compose up -d "$SVC"
 docker compose exec "$SVC" gz topic -l
-docker compose down
+docker compose down "$SVC"
 ```
+
+`down` takes the name too: a bare `docker compose down` only knows the services
+of the enabled profiles, so it would leave a profiled service running.
 
 `gazebo` and `gazebo-gui-no-gpu` need an X display; the headless modes need none.
 `docker compose run --rm <service>` works too, and returns when the process ends.
@@ -241,14 +249,118 @@ The model is commanded on:
 | `/model/x500_gimbal/servo_1` | `gz.msgs.Double` | pitch joint (`cgo3_camera_joint`) |
 | `/model/x500_gimbal/servo_2` | `gz.msgs.Double` | yaw joint (`cgo3_vertical_arm_joint`) |
 
-For a hand check, publishing a value on one of them is enough to see a reaction:
+For a hand check, publishing a value on one of them is enough to see a reaction
+(100 spins the rotors without lifting the model; 900 lifts it):
 
 ```sh
 docker compose exec "$SVC" gz topic -t /model/x500_gimbal/servo_0 \
   -m gz.msgs.Double -p "data: 0.2"
 docker compose exec "$SVC" gz topic -t /x500_gimbal/command/motor_speed \
-  -m gz.msgs.Actuators -p "velocity: 900 velocity: 900 velocity: 900 velocity: 900"
+  -m gz.msgs.Actuators -p "velocity: 100 velocity: 100 velocity: 100 velocity: 100"
 ```
+
+## Model check
+
+`check-model.sh` is the kit's fixture check: it proves the shipped model and its
+world on their own, before the hub is involved. It runs beside Gazebo in the
+same container, commands the model's own actuator inputs so the rotors turn and
+the gimbal joints move, and captures each of the five HIL topics' publish rate
+into its own file. It **attaches** to a world that is already running: it starts
+nothing, stops nothing, and knows no resource or world path.
+
+One command does the whole procedure from the host:
+
+```sh
+cd test/px4_hitl_gz
+./run-model-check.sh                                   # the default: `gazebo` (GUI + GPU)
+./run-model-check.sh --service gazebo-headless-no-gpu  # or another of the four modes
+./run-model-check.sh /path/to/run/dir                  # or a directory of your own
+```
+
+It starts the chosen service — `gazebo`, the kit's default mode, unless
+`--service` names another of the four (`gazebo-headless`, `gazebo-gui-no-gpu`,
+`gazebo-headless-no-gpu`) — runs the check with `docker compose exec`, copies the
+check's output directory out with `docker compose cp`, and stops the service
+again, but only if it started it, so a world you started yourself is left alone.
+An unknown service name is refused with the list of the kit's services.
+
+The default is the GUI + GPU mode, so it needs what that mode needs:
+`DISPLAY`, `XAUTHORITY` and an NVIDIA GPU (see [Requirements](#requirements)). On
+a machine without them, name the zero-dependency mode:
+`./run-model-check.sh --service gazebo-headless-no-gpu`. The check itself never
+needs a display in any of the four.
+
+Give it a directory that does not exist yet or is empty: an earlier run's files
+are never merged into or overwritten. The copy is the only collection mechanism
+(there is no output mount, volume or compose variable), so nothing is written
+into the repository and the files land owned by you, in one fresh directory per
+run.
+
+The manual two-step is the same thing without the wrapper:
+
+```sh
+SVC=gazebo-headless-no-gpu   # any of the four modes
+docker compose up -d "$SVC"
+docker compose exec "$SVC" /usr/local/bin/px4-hitl-gz-check-model
+docker compose down "$SVC"
+```
+
+`check-model.sh` is mounted read-only at `/usr/local/bin/px4-hitl-gz-check-model`
+on every service, exactly like `entrypoint.sh`, so editing it needs no rebuild.
+`docker compose exec <service> /usr/local/bin/px4-hitl-gz-check-model --help`
+prints the script's own contract.
+
+### What it does
+
+- Waits (bounded) for the five topics above plus `/x500_gimbal/command/motor_speed`,
+  and fails naming the missing topic when no world is running. A world that is
+  still loading gets a little longer, but the wait is always bounded.
+- Waits out the start-up transient, returns the model to rest, and captures
+  `/world/default/pose/info` once.
+- Publishes `gz.msgs.Actuators` **100** on all four channels of
+  `/x500_gimbal/command/motor_speed` and `gz.msgs.Double` **0.4** on
+  `/model/x500_gimbal/servo_{0,1,2}`, and echoes the actuator message to show it
+  arrived. 100 spins the rotors without lifting the model — a take-off is not
+  what this check wants, and an unchanged altitude is correct. (The manual
+  inspection this check grew out of used 900, which does lift; do not reuse it.)
+- Captures the pose again and reports, link by link, what changed.
+- Captures `gz topic -f` for 5 s per topic and reports the observed rate.
+
+### What it writes
+
+| File | Content |
+| --- | --- |
+| `summary.txt` | what the check printed, in the same words |
+| `imu.rate`, `air_pressure.rate`, `magnetometer.rate`, `navsat.rate`, `pose.rate` | the `gz topic -f` output of each topic |
+| `pose-before.txt`, `pose-after.txt` | one `/world/default/pose/info` sample each, around the commands |
+| `motor-speed-echo.txt` | the `Actuators` message the check's command produced |
+| `motor-speed-info.txt` | `gz topic -i` for the motor topic: type and subscribers (four expected) |
+| `topics.txt`, `topics-available.txt` | the expected topics and what `gz topic -l` listed |
+| `gazebo-version.txt` | `gz sim --versions`, the resolved version for the run record |
+
+### How to read it
+
+- **The rates.** The four sensors are 250 Hz each, from the models'
+  `update_rate`; ±20% of that (200–300 Hz) is the tolerance. `gz topic -f` prints
+  the inter-message **period** in seconds, not a rate: 0.004 s is 250 Hz. The
+  check converts it and reports the median of the per-window averages after
+  dropping the first window, because a fresh subscriber's first interval is
+  measured from subscription time and always reads fast.
+- **The pose topic.** `/model/x500_gimbal/pose` has no `update_rate` to agree
+  with: `PosePublisher` emits once per simulation step, so at the world's 250 Hz
+  physics it looks like 250 Hz. The rate is recorded, never compared.
+- **The motion.** The rotors turn (their orientations change, and the ccw/cw pair
+  turns the other way) and the three gimbal links travel; `base_link` keeps its
+  altitude. This is the headless view of the response — the same pose topic the
+  `gz_agent` reads — so a display is not needed. Watching the GUI is a bonus, not
+  a requirement.
+- **What is not judged.** The start-up transient, rate jitter, and Gazebo's
+  shutdown message (see [Cautions](#cautions)) are recorded deviations, not
+  failures. The check exits 0 when it produced its evidence even if a rate is
+  outside tolerance, and non-zero only for a mechanical failure: no running
+  world, a required topic or link that never appears, a rejected publish, an
+  unwritable output directory, a bad argument. Pass or fail for the observations
+  is the reader's call.
 
 ## What the model should show
 
@@ -345,28 +457,35 @@ the camera's frame rate is unchanged.
 
 ## Cautions
 
-- **The resources and the entrypoint must be mounted, not copied.** Every service
-  in `docker-compose.yml` mounts `../../resources/px4_hitl_gz/gazebo-resources` at
-  `/gazebo-resources:ro` and `./entrypoint.sh` at
-  `/usr/local/bin/px4-hitl-gz-entrypoint:ro`. A hand-run `docker run` has to mount
-  both, because the entrypoint is not in the image and it hardcodes
-  `/gazebo-resources` as the resource root:
+- **The resources, the entrypoint and the check must be mounted, not copied.**
+  Every service in `docker-compose.yml` mounts
+  `../../resources/px4_hitl_gz/gazebo-resources` at `/gazebo-resources:ro`,
+  `./entrypoint.sh` at `/usr/local/bin/px4-hitl-gz-entrypoint:ro` and
+  `./check-model.sh` at `/usr/local/bin/px4-hitl-gz-check-model:ro`. A hand-run
+  `docker run` has to mount all three, because neither the entrypoint nor the
+  check is in the image and the entrypoint hardcodes `/gazebo-resources` as the
+  resource root:
 
   ```sh
   docker run --rm \
     -v "$PWD/../../resources/px4_hitl_gz/gazebo-resources:/gazebo-resources:ro" \
     -v "$PWD/entrypoint.sh:/usr/local/bin/px4-hitl-gz-entrypoint:ro" \
+    -v "$PWD/check-model.sh:/usr/local/bin/px4-hitl-gz-check-model:ro" \
     px4_hitl_gz-gazebo:local --headless
   ```
 
   The entrypoint sets `GZ_SIM_RESOURCE_PATH` to the mount's `models/` directory
   itself, because Gazebo resolves `model://<name>` against the listed directory;
-  pointing it at `gazebo-resources` alone makes every include fail.
+  pointing it at `gazebo-resources` alone makes every include fail. Without the
+  check mount, `px4-hitl-gz-check-model` simply is not there; the check itself
+  needs nothing else.
 - **Gazebo's unclean shutdown is not a model fault.** Gazebo sometimes reports
   `corrupted size vs. prev_size` (or a similar allocator message) while it tears
   down, and may exit non-zero on Ctrl-C. That is recorded as environment risk
   R-03 in `artifacts/MHS-22-px4-hitl-gz-test-path.md`; treat it as an environment
-  deviation, not as a failure of this world or model.
+  deviation, not as a failure of this world or model. The model check does not
+  shut Gazebo down, so it never sees this; `run-model-check.sh` owns the teardown
+  and ignores its status, so the message cannot become a check failure.
 - **Rendering falls back to software silently.** Choosing `gazebo` or
   `gazebo-headless` is the only thing that turns hardware rendering on; if the
   toolkit is missing, Compose fails loudly (`could not select device driver ""
