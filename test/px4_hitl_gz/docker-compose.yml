@@ -1,24 +1,143 @@
-# The px4_hitl_gz Gazebo demo as a self-contained, unattended run.
+# The px4_hitl_gz Gazebo demo, in four run modes.
 #
-# `docker compose up` builds the image (ubuntu:jammy + gz-harmonic), mounts the
-# repository's gazebo-resources tree read-only and starts the `default` world
-# headless. Ctrl-C stops it; Gazebo's unclean shutdown message is expected (see
-# README.md).
+# `docker compose up` is the default: the `gazebo` service, a window rendered on
+# the host's NVIDIA GPU. The other three modes are services behind profiles, and
+# every one of them is selected by naming it:
+#
+#   docker compose up                          # gazebo                    GUI + GPU
+#   docker compose up gazebo-headless           # headless                  no GUI + GPU
+#   docker compose up gazebo-gui-no-gpu         # gui-no-gpu                GUI, software GL
+#   docker compose up gazebo-headless-no-gpu    # headless-no-gpu           no GUI, software GL
+#
+# Always name the service. `docker compose --profile headless up` (without a
+# service name) would start the unprofiled `gazebo` service as well, which is two
+# Gazebos on one world. Naming a service also enables its profile implicitly, so
+# no `--profile` flag is ever needed.
+#
+# `headless` here means "no window", not "no rendering": the camera sensor still
+# needs an offscreen context, so `gazebo-headless` renders on the GPU and
+# `gazebo-headless-no-gpu` renders with llvmpipe. The four HIL sensors need no
+# rendering at all. See "Rendering" and "GUI" in README.md.
+#
+# The two GPU modes assume an NVIDIA GPU with the NVIDIA container toolkit: the
+# device request, the driver capabilities and the EGL/GLX vendor pins are all
+# NVIDIA-specific. On an AMD or Intel machine, use the two no-gpu modes.
 #
 # The resources are mounted rather than baked into the image, so an SDF edit is
-# picked up by the next `docker compose up` with no rebuild.
+# picked up by the next `docker compose up` with no rebuild. They are mounted
+# read-only, and only the service that needs a mount lists it: compose has no
+# conditional mounts, and a bind source that does not exist is silently created
+# as an empty root-owned directory on the host, which must never happen on a
+# machine that only runs the headless modes.
+
+# --- shared fragments -------------------------------------------------------
+# Anchors merge maps, not sequences, and a service's own key wins over a merged
+# one, so each environment group is its own anchor and the services merge the
+# groups they need.
+x-gazebo: &gazebo
+  build: .
+  image: px4_hitl_gz-gazebo:local
+  init: true
+
+x-resources: &resources ../../resources/px4_hitl_gz/gazebo-resources:/gazebo-resources:ro
+x-x11: &x11 /tmp/.X11-unix:/tmp/.X11-unix:ro
+x-cookie: &cookie ${XAUTHORITY:-$HOME/.Xauthority}:/root/.Xauthority:ro
+
+x-env: &env
+  # Mount point of the resource tree. Gazebo resolves model:// against the models
+  # directory itself, so that is what goes on the resource path.
+  GZ_RESOURCES_ROOT: /gazebo-resources
+  GZ_SIM_RESOURCE_PATH: /gazebo-resources/models
+
+# Hardware rendering, for `gazebo` and `gazebo-headless`. `gpus: all` is the
+# compose form of `docker run --gpus all` and needs only the NVIDIA container
+# toolkit on the host; `runtime: nvidia` would additionally need the runtime
+# registered in the Docker daemon.
+x-gpu-env: &gpu-env
+  # The default capability set is compute,utility, which carries no GL/EGL
+  # libraries; ogre2 needs `graphics`, so ask for everything.
+  NVIDIA_DRIVER_CAPABILITIES: all
+  # Mesa and the NVIDIA driver both install a GLVND vendor file, and the
+  # offscreen context then picks Mesa's, which cannot open a DRI2 screen in a
+  # container ("libEGL warning: egl: failed to create dri2 screen"). Naming only
+  # the NVIDIA file makes the EGL context the GPU one.
+  __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+  # GLX is the other half: Qt and the GUI's render engine draw through GLX, which
+  # is Mesa unless told otherwise. On a PRIME/Optimus host (Xorg on the
+  # integrated GPU) both variables are needed - the vendor name alone fails to
+  # create the context. Inert in `gazebo-headless`, where no GLX is opened.
+  __NV_PRIME_RENDER_OFFLOAD: "1"
+  __GLX_VENDOR_LIBRARY_NAME: nvidia
+  # "0" keeps the image default (and the entrypoint's
+  # ${LIBGL_ALWAYS_SOFTWARE:-1}) from forcing llvmpipe.
+  LIBGL_ALWAYS_SOFTWARE: "0"
+
+# Display wiring, for the two GUI services.
+x-gui-env: &gui-env
+  # Deliberately not `${DISPLAY:?...}`: interpolation covers the whole file, so a
+  # required variable would make every mode fail on a machine without a display.
+  # The entrypoint checks it instead, for `--gui` only.
+  DISPLAY: "${DISPLAY:-}"
+  # The container runs as root, so Xlib looks for the cookie in /root/.Xauthority;
+  # the `x-cookie` mount puts the host's cookie there.
+  XAUTHORITY: /root/.Xauthority
+  # Qt's shared-memory image path needs the container and the X server to agree on
+  # shm; this avoids it entirely.
+  QT_X11_NO_MITSHM: "1"
+
 services:
+  # Default, no profile: the demo as a window, rendered on the GPU.
+  # `docker compose up`.
   gazebo:
-    build: .
-    image: px4_hitl_gz-gazebo:local
+    <<: *gazebo
+    gpus: all
     environment:
-      # Mount point of the resource tree below. Gazebo resolves model:// against
-      # the models directory itself, so that is what goes on the resource path.
-      GZ_RESOURCES_ROOT: /gazebo-resources
-      GZ_SIM_RESOURCE_PATH: /gazebo-resources/models
+      <<: [*env, *gpu-env, *gui-env]
+    volumes:
+      - *resources
+      - *x11
+      - *cookie
+    # Keeps the 64M default from being the next limit after QT_X11_NO_MITSHM.
+    shm_size: 1gb
+    command: ["--gui"]
+
+  # No window, rendered on the GPU: for camera work and higher sensor rates.
+  # `docker compose up gazebo-headless`.
+  gazebo-headless:
+    <<: *gazebo
+    profiles: ["headless"]
+    gpus: all
+    environment:
+      <<: [*env, *gpu-env]
+    volumes:
+      - *resources
+    command: ["--headless"]
+
+  # Window on software OpenGL: the GUI mode for a machine without a GPU.
+  # `docker compose up gazebo-gui-no-gpu`.
+  gazebo-gui-no-gpu:
+    <<: *gazebo
+    profiles: ["gui-no-gpu"]
+    environment:
+      <<: [*env, *gui-env]
+      # Explicit, although the image and the entrypoint already default to it:
+      # this is the mode that must not probe for a GPU.
       LIBGL_ALWAYS_SOFTWARE: "1"
     volumes:
-      - ../../resources/px4_hitl_gz/gazebo-resources:/gazebo-resources:ro
-    # Default entrypoint arguments: headless server, `default` world.
+      - *resources
+      - *x11
+      - *cookie
+    shm_size: 1gb
+    command: ["--gui"]
+
+  # No window, software OpenGL: the zero-dependency mode, and the one the
+  # follow-up checks use.
+  # `docker compose up gazebo-headless-no-gpu`.
+  gazebo-headless-no-gpu:
+    <<: *gazebo
+    profiles: ["headless-no-gpu"]
+    environment:
+      <<: *env
+    volumes:
+      - *resources
     command: ["--headless"]
-    init: true

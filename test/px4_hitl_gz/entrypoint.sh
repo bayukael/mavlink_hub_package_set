@@ -12,7 +12,8 @@
 #
 #   --headless       server only, offscreen rendering (default). No display and
 #                    no GUI; the four HIL sensors and the pose topic publish.
-#   --gui            start the GUI as well; needs a display.
+#   --gui            start the GUI as well; needs DISPLAY and a reachable X
+#                    server, and refuses to start when DISPLAY is unset.
 #   --world <name>   world to run: a name resolved under <resources>/worlds/
 #                    (with or without the .sdf suffix), or a path to an .sdf.
 #                    Defaults to $GZ_WORLD, then to `default`.
@@ -81,5 +82,31 @@ if [ "$mode" = "headless" ]; then
   # shellcheck disable=SC2086
   exec gz sim -r -s --headless-rendering "$world_file" ${GZ_SIM_EXTRA_ARGS:-}
 fi
+# The GUI runs inside the container against the host's X server, which fails
+# deep inside Qt (with a stack trace that names no cause) when DISPLAY is unset
+# or the socket/cookie are not mounted. Check the three inputs here instead, so
+# the message says what to fix. Only the last two are fatal-if-missing in the
+# shell's eyes; the socket and cookie are warnings, for exotic setups (TCP
+# display, Xwayland wrapper, a cookie stored elsewhere).
+if [ "$mode" = "gui" ]; then
+  if [ -z "${DISPLAY:-}" ]; then
+    printf '%s: --gui needs a display, but DISPLAY is not set.\n' "$0" >&2
+    printf 'Set DISPLAY (and XAUTHORITY) on the host, or run a headless mode.\n' >&2
+    printf 'See "How to run" and "GUI" in README.md.\n' >&2
+    exit 2
+  fi
+  display_no=${DISPLAY%%.[0-9]*}
+  display_no=${display_no##*:}
+  if [ ! -S "/tmp/.X11-unix/X$display_no" ]; then
+    printf '%s: warning: no X socket at /tmp/.X11-unix/X%s: is the X socket mounted?\n' \
+      "$0" "$display_no" >&2
+  fi
+  if [ ! -f "${XAUTHORITY:-/root/.Xauthority}" ]; then
+    printf '%s: warning: no X cookie at %s.\n' "$0" "${XAUTHORITY:-/root/.Xauthority}" >&2
+    printf 'If Gazebo stops with "Authorization required", run on the host:\n' >&2
+    printf '  xhost +SI:localuser:root\n' >&2
+  fi
+fi
+
 # shellcheck disable=SC2086
 exec gz sim -r "$world_file" ${GZ_SIM_EXTRA_ARGS:-}
