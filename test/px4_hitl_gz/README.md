@@ -57,8 +57,9 @@ docker compose build
 ```
 
 That is the whole build: the image contains Gazebo Harmonic and no repository
-content. The world, the models and their meshes are mounted at run time, and the
-build works from a clean clone.
+content. The world, the models, their meshes and `entrypoint.sh` are mounted at
+run time read-only, so an SDF or entrypoint edit takes effect on the next `up`
+with no rebuild, and the build works from a clean clone.
 
 ## How to run
 
@@ -162,17 +163,24 @@ judging camera behaviour.
 ### Entrypoint options
 
 ```
-px4-hitl-gz-entrypoint [--gui | --headless] [--world <name|path>]
+px4-hitl-gz-entrypoint [--gui | --headless | --help]
 ```
 
 - `--headless` (default) — server only, offscreen rendering.
 - `--gui` — start the GUI too.
-- `--world <name|path>` — another world under `worlds/` (name, `.sdf` optional)
-  or a path to an `.sdf`. Defaults to `$GZ_WORLD`, then `default`.
+- `--help` — print the usage text.
 - `GZ_SIM_EXTRA_ARGS` — extra `gz sim` arguments, word-split on purpose (e.g.
   `GZ_SIM_EXTRA_ARGS="--iterations 250 --verbose 4"`), useful for a bounded run.
-- `GZ_RESOURCES_ROOT` — where the resource tree is mounted (default
-  `/gazebo-resources`).
+
+The world and the resource path are not options: the entrypoint always runs
+`/gazebo-resources/worlds/default.sdf` with
+`GZ_SIM_RESOURCE_PATH=/gazebo-resources/models`, which is why `docker-compose.yml`
+mounts the resource tree at exactly `/gazebo-resources`.
+
+`entrypoint.sh` is mounted into the container from this directory, not baked into
+the image, so edit it and the next `docker compose up` uses the change with no
+build. A hand-run `docker run` therefore has to mount it too — see
+[Cautions](#cautions).
 
 Example: a fixed-length run instead of an unattended one:
 
@@ -306,9 +314,8 @@ Each line has a job:
   them the window is drawn by Mesa on the integrated GPU even though the NVIDIA
   GPU is present; on a PRIME/Optimus host the vendor name alone fails to create
   the context. Inert in `gazebo-headless`, where no GLX is opened.
-- `LIBGL_ALWAYS_SOFTWARE: "0"` — the image sets it to `1` and the entrypoint
-  defaults it to `1` (`${LIBGL_ALWAYS_SOFTWARE:-1}`), so `"0"` is what stops
-  llvmpipe from being forced.
+- `LIBGL_ALWAYS_SOFTWARE: "0"` — the image sets it to `1`, so `"0"` is what
+  stops llvmpipe from being forced in the GPU modes.
 
 The `dri2` warning appears on the host too whenever Mesa is the EGL vendor; it is
 not specific to the container and not a fault of the world.
@@ -338,13 +345,23 @@ the camera's frame rate is unchanged.
 
 ## Cautions
 
-- **The resources must be mounted, not copied.** Every service in
-  `docker-compose.yml` mounts `../../resources/px4_hitl_gz/gazebo-resources` at
-  `/gazebo-resources:ro`. If you
-  run the image by hand, mount it yourself and set `GZ_SIM_RESOURCE_PATH` to its
-  `models/` directory: Gazebo resolves `model://<name>` against the listed
-  directory itself, not its `models/` subdirectory, so pointing at
-  `gazebo-resources` alone makes every include fail.
+- **The resources and the entrypoint must be mounted, not copied.** Every service
+  in `docker-compose.yml` mounts `../../resources/px4_hitl_gz/gazebo-resources` at
+  `/gazebo-resources:ro` and `./entrypoint.sh` at
+  `/usr/local/bin/px4-hitl-gz-entrypoint:ro`. A hand-run `docker run` has to mount
+  both, because the entrypoint is not in the image and it hardcodes
+  `/gazebo-resources` as the resource root:
+
+  ```sh
+  docker run --rm \
+    -v "$PWD/../../resources/px4_hitl_gz/gazebo-resources:/gazebo-resources:ro" \
+    -v "$PWD/entrypoint.sh:/usr/local/bin/px4-hitl-gz-entrypoint:ro" \
+    px4_hitl_gz-gazebo:local --headless
+  ```
+
+  The entrypoint sets `GZ_SIM_RESOURCE_PATH` to the mount's `models/` directory
+  itself, because Gazebo resolves `model://<name>` against the listed directory;
+  pointing it at `gazebo-resources` alone makes every include fail.
 - **Gazebo's unclean shutdown is not a model fault.** Gazebo sometimes reports
   `corrupted size vs. prev_size` (or a similar allocator message) while it tears
   down, and may exit non-zero on Ctrl-C. That is recorded as environment risk
