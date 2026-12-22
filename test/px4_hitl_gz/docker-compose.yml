@@ -23,12 +23,14 @@
 # device request, the driver capabilities and the EGL/GLX vendor pins are all
 # NVIDIA-specific. On an AMD or Intel machine, use the two no-gpu modes.
 #
-# The resources are mounted rather than baked into the image, so an SDF edit is
-# picked up by the next `docker compose up` with no rebuild. They are mounted
-# read-only, and only the service that needs a mount lists it: compose has no
-# conditional mounts, and a bind source that does not exist is silently created
-# as an empty root-owned directory on the host, which must never happen on a
-# machine that only runs the headless modes.
+# The resources and the entrypoint are mounted rather than baked into the image,
+# so an SDF or entrypoint edit is picked up by the next `docker compose up` with
+# no rebuild. Both are read-only. Every service lists the entrypoint mount (a
+# service without it would run with no entrypoint at all), while only the
+# services that need the resource/X mounts list them: compose has no conditional
+# mounts, and a bind source that does not exist is silently created as an empty
+# root-owned directory on the host, which must never happen on a machine that
+# only runs the headless modes.
 
 # --- shared fragments -------------------------------------------------------
 # Anchors merge maps, not sequences, and a service's own key wins over a merged
@@ -39,15 +41,15 @@ x-gazebo: &gazebo
   image: px4_hitl_gz-gazebo:local
   init: true
 
+# The resource tree the entrypoint runs. The entrypoint expects exactly this
+# mount target (/gazebo-resources): it hardcodes /gazebo-resources/models and
+# /gazebo-resources/worlds/default.sdf, so do not move it.
 x-resources: &resources ../../resources/px4_hitl_gz/gazebo-resources:/gazebo-resources:ro
+# The entrypoint is mounted at the image's ENTRYPOINT path, so editing it needs
+# no rebuild.
+x-entrypoint: &entrypoint ./entrypoint.sh:/usr/local/bin/px4-hitl-gz-entrypoint:ro
 x-x11: &x11 /tmp/.X11-unix:/tmp/.X11-unix:ro
 x-cookie: &cookie ${XAUTHORITY:-$HOME/.Xauthority}:/root/.Xauthority:ro
-
-x-env: &env
-  # Mount point of the resource tree. Gazebo resolves model:// against the models
-  # directory itself, so that is what goes on the resource path.
-  GZ_RESOURCES_ROOT: /gazebo-resources
-  GZ_SIM_RESOURCE_PATH: /gazebo-resources/models
 
 # Hardware rendering, for `gazebo` and `gazebo-headless`. `gpus: all` is the
 # compose form of `docker run --gpus all` and needs only the NVIDIA container
@@ -68,8 +70,8 @@ x-gpu-env: &gpu-env
   # create the context. Inert in `gazebo-headless`, where no GLX is opened.
   __NV_PRIME_RENDER_OFFLOAD: "1"
   __GLX_VENDOR_LIBRARY_NAME: nvidia
-  # "0" keeps the image default (and the entrypoint's
-  # ${LIBGL_ALWAYS_SOFTWARE:-1}) from forcing llvmpipe.
+  # "0" overrides the image's LIBGL_ALWAYS_SOFTWARE=1 so the GPU modes do not
+  # force llvmpipe.
   LIBGL_ALWAYS_SOFTWARE: "0"
 
 # Display wiring, for the two GUI services.
@@ -92,8 +94,9 @@ services:
     <<: *gazebo
     gpus: all
     environment:
-      <<: [*env, *gpu-env, *gui-env]
+      <<: [*gpu-env, *gui-env]
     volumes:
+      - *entrypoint
       - *resources
       - *x11
       - *cookie
@@ -108,8 +111,9 @@ services:
     profiles: ["headless"]
     gpus: all
     environment:
-      <<: [*env, *gpu-env]
+      <<: *gpu-env
     volumes:
+      - *entrypoint
       - *resources
     command: ["--headless"]
 
@@ -119,11 +123,12 @@ services:
     <<: *gazebo
     profiles: ["gui-no-gpu"]
     environment:
-      <<: [*env, *gui-env]
-      # Explicit, although the image and the entrypoint already default to it:
+      <<: *gui-env
+      # The image already sets LIBGL_ALWAYS_SOFTWARE=1; this is explicit because
       # this is the mode that must not probe for a GPU.
       LIBGL_ALWAYS_SOFTWARE: "1"
     volumes:
+      - *entrypoint
       - *resources
       - *x11
       - *cookie
@@ -136,8 +141,7 @@ services:
   gazebo-headless-no-gpu:
     <<: *gazebo
     profiles: ["headless-no-gpu"]
-    environment:
-      <<: *env
     volumes:
+      - *entrypoint
       - *resources
     command: ["--headless"]
