@@ -41,8 +41,8 @@ from that reference is the sensor rate (250 Hz on all four sensors).
 gazebo-resources/
 ├── README.md          this file
 ├── models/
-│   ├── x500_gimbal/   merges x500 and gimbal, adds the pose publisher;
-│   │                  carries LICENSE (repository-level BSD-3-Clause)
+│   ├── x500_gimbal/   merges x500 and gimbal, adds the pose publisher and
+│   │                  the actuator converter; carries LICENSE
 │   ├── x500/          the four MulticopterMotorModel rotors; carries LICENSE
 │   ├── x500_base/     airframe, rotor geometry, meshes, the four HIL sensors;
 │   │                  carries LICENSE
@@ -86,23 +86,38 @@ these changes:
    `/model/x500_gimbal/pose`. Harmonic's `PosePublisher` has no configurable rate:
    it publishes once per simulation step, so its observed rate equals the physics
    rate.
-4. **Gimbal joints on `servo_0..2`** (`models/gimbal/model.sdf`). The three stock
+4. **The `gz_double_v_bridge` converter added** (`models/x500_gimbal/model.sdf`).
+   A `<plugin filename="libpendarlab-gz_double_v_bridge.so"
+   name="pendarlab::plugin::gz::DoubleVBridge">` block turns the agent's
+   `gz.msgs.Double_V` on `/x500_gimbal/command/raw_actuators` into the
+   `gz.msgs.Actuators` the four rotors consume and the `gz.msgs.Double` each
+   gimbal joint consumes, with `scale 1000 1000 1000 1000`, `offset 0 0 0 0`,
+   `vel_cmd_map 0 1 2 3` and `pos_cmd_map 4 5 6`. The agent publishes one value
+   per `HIL_ACTUATOR_CONTROLS` output — channels 0..3 are the motors, the aux
+   outputs follow — so the scale list covers the motors only and the converter's
+   documented fallback (1.0/0.0) passes the aux channels through as the gimbal
+   angle in radians. `pos_cmd_map` therefore takes the gimbal from channels 4, 5
+   and 6, not from the motor channels. The library is not part of this
+   tree: it ships in the bundle's runtime package under `gz-plugins/`, and Gazebo
+   finds it through `GZ_SIM_SYSTEM_PLUGIN_PATH` (the package's `gz-env.sh`, or
+   the test kit's entrypoint).
+5. **Gimbal joints on `servo_0..2`** (`models/gimbal/model.sdf`). The three stock
    `JointPositionController`s keep their upstream PIDs, `cmd_min`/`cmd_max` and
    joint limits, but subscribe `servo_0` (roll, `cgo3_horizontal_arm_joint`),
    `servo_1` (pitch, `cgo3_camera_joint`) and `servo_2` (yaw,
    `cgo3_vertical_arm_joint`) instead of `command/gimbal_{roll,pitch,yaw}`. That
-   is the positional convention the actuator pipeline drives
+   is the positional convention the converter drives
    (`gz.msgs.Double` on `/model/x500_gimbal/servo_<i>`, index = `pos_cmd_map`
    entry).
-5. **The camera sensor does not render automatically**
+6. **The camera sensor does not render automatically**
    (`models/gimbal/model.sdf`). The camera link, its joint, its geometry and
    `camera_imu` are upstream's, but the 1280x720 camera sensor has
    `<always_on>0</always_on>` and `<visualize>false</visualize>`: the camera
    pipeline is not part of the HITL loop and an always-on 30 Hz stream is wasted
    load in a headless run.
-6. **`thumbnails/` dropped** from `models/x500` and `models/x500_base`. They are
+7. **`thumbnails/` dropped** from `models/x500` and `models/x500_base`. They are
    the resource browser's preview images and nothing in the tree references them.
-7. **The repository-level `LICENSE` copied into `models/gimbal/` and
+8. **The repository-level `LICENSE` copied into `models/gimbal/` and
    `models/x500_gimbal/`.** Upstream keeps one notice at the repository root; here
    each model directory carries the notice that covers it so a model reused on its
    own keeps its terms, and no tree-level licence file is added on top of the
@@ -110,9 +125,9 @@ these changes:
 
 The world (`worlds/default.sdf`) is upstream's `worlds/default.sdf` plus:
 
-8. `<include><uri>model://x500_gimbal</uri></include>`, so the demo starts with
+9. `<include><uri>model://x500_gimbal</uri></include>`, so the demo starts with
    the vehicle in it;
-9. the system plugins the world needs — `Physics`, `UserCommands`,
+10. the system plugins the world needs — `Physics`, `UserCommands`,
    `SceneBroadcaster`, `Sensors`, `Imu`, `AirPressure`, `Magnetometer`,
    `NavSat` — so it runs without PX4's `server.config`. This is required, not
    cosmetic: in Harmonic each of the four HIL sensor types is published by its
@@ -136,6 +151,12 @@ export GZ_SIM_RESOURCE_PATH=<package>/share/gazebo-resources/models
 gz sim -r <package>/share/gazebo-resources/worlds/default.sdf
 ```
 
+The model's converter plugin comes from the runtime package, not from this tree:
+put `<package>/gz-plugins` on `GZ_SIM_SYSTEM_PLUGIN_PATH` as well, otherwise the
+world logs a failed plugin load and nothing consumes `command/raw_actuators`.
+The package's `gz-env.sh` exports both variables; source it instead of setting
+them by hand.
+
 `test/px4_hitl_gz/` ships a container and an entrypoint that do exactly this
 against the source tree, headless or with a GUI; see its README for the topic
 list and how to inspect it.
@@ -158,7 +179,20 @@ and the model is commanded on:
 
 | Topic | Type | Consumer |
 | --- | --- | --- |
+| `/x500_gimbal/command/raw_actuators` | `gz.msgs.Double_V`, one value per actuator output (motors 0..3, gimbal aux 4..6) | `gz_double_v_bridge`, which converts it to the rows below |
 | `/x500_gimbal/command/motor_speed` | `gz.msgs.Actuators` (4 velocities) | the four `MulticopterMotorModel` rotors |
 | `/model/x500_gimbal/servo_0` | `gz.msgs.Double` | roll joint (`cgo3_horizontal_arm_joint`) |
 | `/model/x500_gimbal/servo_1` | `gz.msgs.Double` | pitch joint (`cgo3_camera_joint`) |
 | `/model/x500_gimbal/servo_2` | `gz.msgs.Double` | yaw joint (`cgo3_vertical_arm_joint`) |
+
+`command/raw_actuators` is the path the `gz_agent` drives: one value per
+`HIL_ACTUATOR_CONTROLS` output, where channels 0..3 are the four motors and the
+aux outputs follow. The converter's `scale 1000` turns a motor channel into the
+rotor's rad/s, so 0.1 on channels 0..3 is 100 on the four rotors; the four-entry
+scale list leaves channels 4 and up at the documented 1.0 fallback, so an aux
+channel carries the gimbal angle in radians. `servo_0`, `servo_1` and `servo_2`
+are fed from channels 4, 5 and 6 through `pos_cmd_map` — list position, not the
+mapped channel, names the servo — and the stock `JointPositionController` clamps
+the value to its own `cmd_min`/`cmd_max`. The two paths into the model are not
+independent: `command/motor_speed` is both the converter's output and the rotors'
+input, so drive one path at a time.

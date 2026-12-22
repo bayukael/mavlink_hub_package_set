@@ -23,14 +23,15 @@
 # device request, the driver capabilities and the EGL/GLX vendor pins are all
 # NVIDIA-specific. On an AMD or Intel machine, use the two no-gpu modes.
 #
-# The resources, the entrypoint and the model check are mounted rather than baked
-# into the image, so an SDF, entrypoint or check edit is picked up by the next
-# `docker compose up` with no rebuild. All three are read-only. Every service
-# lists the entrypoint and the check mounts (a service without the first would
-# run with no entrypoint at all), while only the services that need the resource
-# and X mounts list them: compose has no conditional mounts, and a bind source
-# that does not exist is silently created as an empty root-owned directory on the
-# host, which must never happen on a machine that only runs the headless modes.
+# The resources, the entrypoint, the model check and the actuator converter are
+# mounted rather than baked into the image, so an SDF, entrypoint or check edit is
+# picked up by the next `docker compose up` with no rebuild. All four are
+# read-only. Every service lists the entrypoint, the check and the converter
+# mounts (a service without the first would run with no entrypoint at all), while
+# only the services that need the resource and X mounts list them: compose has no
+# conditional mounts, and a bind source that does not exist is silently created as
+# an empty root-owned directory on the host, which must never happen on a machine
+# that only runs the headless modes.
 
 # --- shared fragments -------------------------------------------------------
 # Anchors merge maps, not sequences, and a service's own key wins over a merged
@@ -52,6 +53,18 @@ x-entrypoint: &entrypoint ./entrypoint.sh:/usr/local/bin/px4-hitl-gz-entrypoint:
 # reason: an edit must not need an image rebuild. It attaches to the world the
 # entrypoint runs, so it is a sibling of the server, not its entrypoint.
 x-check: &check ./check-model.sh:/usr/local/bin/px4-hitl-gz-check-model:ro
+# The actuator converter the model names in its SDF. It is not in the image: it
+# comes from a built runtime package, because that is the artifact whose
+# deliverability this kit is checking. The entrypoint hardcodes /gazebo-plugins
+# as Gazebo's system-plugin search path, so the mount target must stay put; the
+# source is <package>/gz-plugins, where `cmake --install -DBUNDLE=px4_hitl_gz`
+# puts libpendarlab-gz_double_v_bridge.so. The default is the package a repo-root
+# `-DCMAKE_INSTALL_PREFIX=install` produces (the repo ignores install/); point
+# PX4_HITL_GZ_PACKAGE at another package root if the bundle was installed
+# elsewhere. The directory must exist before `up`, because a missing bind source
+# would be created empty and root-owned on the host - run-model-check.sh refuses
+# with the build command instead.
+x-gz-plugins: &gz-plugins ${PX4_HITL_GZ_PACKAGE:-../../install/package/px4_hitl_gz}/gz-plugins:/gazebo-plugins:ro
 x-x11: &x11 /tmp/.X11-unix:/tmp/.X11-unix:ro
 x-cookie: &cookie ${XAUTHORITY:-$HOME/.Xauthority}:/root/.Xauthority:ro
 
@@ -102,6 +115,7 @@ services:
     volumes:
       - *entrypoint
       - *check
+      - *gz-plugins
       - *resources
       - *x11
       - *cookie
@@ -120,6 +134,7 @@ services:
     volumes:
       - *entrypoint
       - *check
+      - *gz-plugins
       - *resources
     command: ["--headless"]
 
@@ -136,6 +151,7 @@ services:
     volumes:
       - *entrypoint
       - *check
+      - *gz-plugins
       - *resources
       - *x11
       - *cookie
@@ -151,5 +167,6 @@ services:
     volumes:
       - *entrypoint
       - *check
+      - *gz-plugins
       - *resources
     command: ["--headless"]

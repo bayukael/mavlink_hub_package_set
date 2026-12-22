@@ -12,9 +12,16 @@ three-axis camera gimbal) in a world named `default`, shipped by the bundle unde
 instead of baking it into the image, so an SDF edit needs no image rebuild and
 the SDF stays the single source of truth.
 
+The model's actuator converter, `gz_double_v_bridge`, is not part of that tree:
+it ships in the bundle's runtime package under `gz-plugins/`, and the kit mounts
+that directory read-only too. The converter is what turns the `gz.msgs.Double_V`
+the `gz_agent` publishes into the rotor and gimbal commands the model consumes, so
+a built package is a prerequisite of the kit (see [Build](#build)).
+
 The kit still argues nothing about pass or fail: [`check-model.sh`](#model-check)
-collects the fixture evidence (rates, motion, the resolved Gazebo version) and a
-human reads it. What a run is expected to show is listed below and in
+collects the fixture evidence (rates, the motion of both actuator paths, the
+resolved Gazebo version) and a human reads it. What a run is expected to show is
+listed below and in
 [`resources/px4_hitl_gz/gazebo-resources/README.md`](../../resources/px4_hitl_gz/gazebo-resources/README.md).
 
 ## Layout
@@ -31,14 +38,20 @@ test/px4_hitl_gz/
 ```
 
 `entrypoint.sh` and `check-model.sh` are mounted into the container at run time,
-never copied into the image; `run-model-check.sh` runs on the host. `fake-autopilot/`
-is not used by this kit: it is the HIL test double, built separately against a
-bundle install prefix, and it needs the hub, not Gazebo.
+never copied into the image; `run-model-check.sh` runs on the host. Four things
+are mounted read-only, and every service mounts all four: the resource tree at
+`/gazebo-resources`, the entrypoint, the check, and the built runtime package's
+`gz-plugins/` at `/gazebo-plugins` (the converter; see [Build](#build)).
+`fake-autopilot/` is not used by this kit: it is the HIL test double, built
+separately against a bundle install prefix, and it needs the hub, not Gazebo.
 
 ## Requirements
 
 - Docker (with the compose plugin) on the machine that runs the demo.
 - Network access while the image is built (the OSRF apt repository).
+- **A built `px4_hitl_gz` runtime package** (`<prefix>/package/px4_hitl_gz/`), for
+  the actuator converter. See [Build](#build); the kit mounts
+  `<package>/gz-plugins` and does not ship the converter in the image.
 - **An NVIDIA GPU**, with the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html),
   for the two GPU modes (`gazebo`, `gazebo-headless`). "GPU" in this kit always
@@ -55,12 +68,30 @@ bundle install prefix, and it needs the hub, not Gazebo.
 
 ## Build
 
+Two builds: the image, which contains Gazebo and no repository content, and the
+bundle's runtime package, which carries the actuator converter the model loads.
+
 ```sh
+# 1. the runtime package, from the repository root (once; rebuild when the
+#    converter or the model's plugin block changes)
+cmake -S . -B build-px4-hitl-gz -DBUNDLE=px4_hitl_gz -DCMAKE_INSTALL_PREFIX=install
+cmake --build build-px4-hitl-gz -j8
+cmake --install build-px4-hitl-gz
+
+# 2. the kit image
 cd test/px4_hitl_gz
 docker compose build
 ```
 
-That is the whole build: the image contains Gazebo Harmonic and no repository
+The install prefix matters only for where the kit looks: by default
+`docker-compose.yml` mounts `../../install/package/px4_hitl_gz/gz-plugins` at
+`/gazebo-plugins` (the repo ignores `install/`), and `run-model-check.sh`
+accepts `--package <dir>` for a package installed elsewhere. The path the
+container gets is always `/gazebo-plugins`, exported by the entrypoint as
+`GZ_SIM_SYSTEM_PLUGIN_PATH`: no build tree and no install prefix is on Gazebo's
+search path at run time.
+
+That is the whole image build: it contains Gazebo Harmonic and no repository
 content. The world, the models, their meshes, `entrypoint.sh` and
 `check-model.sh` are mounted at run time read-only, so an SDF, entrypoint or
 check edit takes effect on the next `up` with no rebuild, and the build works
@@ -83,6 +114,17 @@ pointing at the mounted `models/` directory, and all five topics publish. They
 differ only in how the camera's frames are produced and whether a window exists.
 Ctrl-C stops a run; Gazebo's unclean shutdown message is expected (see
 [Cautions](#cautions)).
+
+All four also mount the built package's `gz-plugins/` at `/gazebo-plugins`, which
+the entrypoint exports as `GZ_SIM_SYSTEM_PLUGIN_PATH`, so the model's converter
+loads in every mode. When the package was installed somewhere other than the
+default `install/` prefix, name it for every command:
+
+```sh
+export PX4_HITL_GZ_PACKAGE=/path/to/package/px4_hitl_gz
+SVC=gazebo-headless-no-gpu
+docker compose up -d "$SVC"
+```
 
 Always **name the service**: naming it enables its profile implicitly, so no
 `--profile` flag is ever needed, and it is what keeps the unprofiled `gazebo`
@@ -183,7 +225,10 @@ px4-hitl-gz-entrypoint [--gui | --headless | --help]
 The world and the resource path are not options: the entrypoint always runs
 `/gazebo-resources/worlds/default.sdf` with
 `GZ_SIM_RESOURCE_PATH=/gazebo-resources/models`, which is why `docker-compose.yml`
-mounts the resource tree at exactly `/gazebo-resources`.
+mounts the resource tree at exactly `/gazebo-resources`. The converter's search
+path is fixed the same way — `GZ_SIM_SYSTEM_PLUGIN_PATH=/gazebo-plugins`, the
+mount target of the package's `gz-plugins/` — so no `GZ_*` variable is set in
+`docker-compose.yml` and no mode can point Gazebo somewhere else.
 
 `entrypoint.sh` is mounted into the container from this directory, not baked into
 the image, so edit it and the next `docker compose up` uses the change with no
@@ -244,10 +289,30 @@ The model is commanded on:
 
 | Topic | Type | Consumer |
 | --- | --- | --- |
+| `/x500_gimbal/command/raw_actuators` | `gz.msgs.Double_V`, one value per actuator output (motors 0..3, gimbal aux 4..6) | `gz_double_v_bridge`, which converts it into the two rows below |
 | `/x500_gimbal/command/motor_speed` | `gz.msgs.Actuators`, four velocities | the four stock `MulticopterMotorModel` rotors |
 | `/model/x500_gimbal/servo_0` | `gz.msgs.Double` | roll joint (`cgo3_horizontal_arm_joint`) |
 | `/model/x500_gimbal/servo_1` | `gz.msgs.Double` | pitch joint (`cgo3_camera_joint`) |
 | `/model/x500_gimbal/servo_2` | `gz.msgs.Double` | yaw joint (`cgo3_vertical_arm_joint`) |
+
+There are two ways in, and they are not independent: `command/raw_actuators` is
+the `gz_agent`'s output and the converter's input, while `command/motor_speed` is
+both the converter's output and the rotors' input. Drive one path at a time.
+
+- **Direct.** `gz.msgs.Actuators` on `command/motor_speed` and `gz.msgs.Double`
+  on `servo_<i>`, which is what the converter produces.
+- **Converted.** `gz.msgs.Double_V` on `command/raw_actuators`, carrying the
+  values of a `HIL_ACTUATOR_CONTROLS` message: the four motor channels (0..3)
+  first, then the aux outputs. The model's plugin block applies
+  `scale 1000 1000 1000 1000`, `offset 0 0 0 0`, `vel_cmd_map 0 1 2 3` and
+  `pos_cmd_map 4 5 6`, so a motor value arrives on the rotors multiplied by 1000
+  (0.1 → 100, the same level as the direct example below), while `servo_0`,
+  `servo_1` and `servo_2` read channels 4, 5 and 6 — the gimbal aux outputs, not
+  the motors. The four-entry scale list covers the motors only, so those channels
+  keep the converter's documented 1.0 fallback and carry the gimbal angle in
+  radians (0.4 → 0.4). The stock `JointPositionController` then clamps to its own
+  `cmd_min`/`cmd_max` (±0.3), which is why a direct 0.4 and a converted 0.4 move
+  the joints to the same place.
 
 For a hand check, publishing a value on one of them is enough to see a reaction
 (100 spins the rotors without lifting the model; 900 lifts it):
@@ -257,16 +322,29 @@ docker compose exec "$SVC" gz topic -t /model/x500_gimbal/servo_0 \
   -m gz.msgs.Double -p "data: 0.2"
 docker compose exec "$SVC" gz topic -t /x500_gimbal/command/motor_speed \
   -m gz.msgs.Actuators -p "velocity: 100 velocity: 100 velocity: 100 velocity: 100"
+docker compose exec "$SVC" gz topic -t /x500_gimbal/command/raw_actuators \
+  -m gz.msgs.Double_V \
+  -p "data: 0.1 data: 0.1 data: 0.1 data: 0.1 data: 0.4 data: 0.4 data: 0.4"
 ```
+
+The third command is the converted path: watch
+`gz topic -e -t /x500_gimbal/command/motor_speed` and
+`gz topic -e -t /model/x500_gimbal/servo_0` in other shells — the four velocities
+read 100 and the joint reads 0.4 (which the controller clamps to 0.3). If nothing
+appears on the motor topic, the converter did not load: check that the package's
+`gz-plugins/` is mounted and that the run's log has no
+`Failed to load system plugin [libpendarlab-gz_double_v_bridge.so]` line.
 
 ## Model check
 
 `check-model.sh` is the kit's fixture check: it proves the shipped model and its
 world on their own, before the hub is involved. It runs beside Gazebo in the
-same container, commands the model's own actuator inputs so the rotors turn and
-the gimbal joints move, and captures each of the five HIL topics' publish rate
-into its own file. It **attaches** to a world that is already running: it starts
-nothing, stops nothing, and knows no resource or world path.
+same container and drives **both** actuator paths through the model — the direct
+`Actuators`/`servo_<i>` inputs and the converter's `Double_V` input — one at a
+time, capturing the pose around each so the two responses can be compared, and
+captures each of the five HIL topics' publish rate into its own file. It
+**attaches** to a world that is already running: it starts nothing, stops
+nothing, and knows no resource or world path.
 
 One command does the whole procedure from the host:
 
@@ -275,6 +353,7 @@ cd test/px4_hitl_gz
 ./run-model-check.sh                                   # the default: `gazebo` (GUI + GPU)
 ./run-model-check.sh --service gazebo-headless-no-gpu  # or another of the four modes
 ./run-model-check.sh /path/to/run/dir                  # or a directory of your own
+./run-model-check.sh --package /path/to/package/px4_hitl_gz  # a package installed elsewhere
 ```
 
 It starts the chosen service — `gazebo`, the kit's default mode, unless
@@ -284,6 +363,17 @@ check's output directory out with `docker compose cp`, and stops the service
 again, but only if it started it, so a world you started yourself is left alone.
 An unknown service name is refused with the list of the kit's services.
 
+`--package` (or `PX4_HITL_GZ_PACKAGE`) names the runtime package whose
+`gz-plugins/` is mounted; it defaults to `<repo>/install/package/px4_hitl_gz`,
+the package the [Build](#build) recipe produces. A relative value is read from
+the directory you invoke the script in (the wrapper converts it to an absolute
+path before compose sees it). Give an absolute path when you run
+`docker compose` by hand instead: compose resolves a relative bind source
+against the kit directory. The wrapper refuses to start a
+world when the package's `gz-plugins/` is missing, with the build commands in the
+message, because a missing bind source would otherwise be created empty and
+root-owned on the host.
+
 The default is the GUI + GPU mode, so it needs what that mode needs:
 `DISPLAY`, `XAUTHORITY` and an NVIDIA GPU (see [Requirements](#requirements)). On
 a machine without them, name the zero-dependency mode:
@@ -292,9 +382,16 @@ needs a display in any of the four.
 
 Give it a directory that does not exist yet or is empty: an earlier run's files
 are never merged into or overwritten. The copy is the only collection mechanism
-(there is no output mount, volume or compose variable), so nothing is written
-into the repository and the files land owned by you, in one fresh directory per
-run.
+(there is no output mount, volume or compose variable), so the files land owned
+by you, in one fresh directory per run.
+
+The default is `<timestamp>`d under `${TMPDIR:-/tmp}`, so a normal run writes
+nothing into the repository. A **relative** destination is read from the
+directory you invoke the script in, like any other path on the command line: run
+`./run-model-check.sh runs/run-1` from the kit directory and the evidence lands
+in `test/px4_hitl_gz/runs/run-1`. That is allowed on purpose — if you are
+working in a checkout, you asked for it — but such a directory is uncommitted
+working-tree content, not part of the change, so keep it out of commits.
 
 The manual two-step is the same thing without the wrapper:
 
@@ -304,6 +401,8 @@ docker compose up -d "$SVC"
 docker compose exec "$SVC" /usr/local/bin/px4-hitl-gz-check-model
 docker compose down "$SVC"
 ```
+
+(Set `PX4_HITL_GZ_PACKAGE` first if the package is not in the default location.)
 
 `check-model.sh` is mounted read-only at `/usr/local/bin/px4-hitl-gz-check-model`
 on every service, exactly like `entrypoint.sh`, so editing it needs no rebuild.
@@ -317,13 +416,28 @@ prints the script's own contract.
   still loading gets a little longer, but the wait is always bounded.
 - Waits out the start-up transient, returns the model to rest, and captures
   `/world/default/pose/info` once.
-- Publishes `gz.msgs.Actuators` **100** on all four channels of
+- **Direct path.** Publishes `gz.msgs.Actuators` **100** on all four channels of
   `/x500_gimbal/command/motor_speed` and `gz.msgs.Double` **0.4** on
-  `/model/x500_gimbal/servo_{0,1,2}`, and echoes the actuator message to show it
-  arrived. 100 spins the rotors without lifting the model — a take-off is not
-  what this check wants, and an unchanged altitude is correct. (The manual
-  inspection this check grew out of used 900, which does lift; do not reuse it.)
-- Captures the pose again and reports, link by link, what changed.
+  `/model/x500_gimbal/servo_{0,1,2}`, echoes the actuator message to show it
+  arrived, captures the pose again and reports what moved. 100 spins the rotors
+  without lifting the model — a take-off is not what this check wants, and an
+  unchanged altitude is correct. (The manual inspection this check grew out of
+  used 900, which does lift; do not reuse it.)
+- **Converted path.** Returns the model to rest (both paths write
+  `command/motor_speed`, so one would otherwise be mistaken for the other), then
+  publishes `gz.msgs.Double_V` on `/x500_gimbal/command/raw_actuators` — **0.1**
+  on the four motor channels and **0.4** on the three gimbal aux channels, the
+  shape a `HIL_ACTUATOR_CONTROLS` message has — after starting subscribers on
+  `command/motor_speed` and `servo_{0,1,2}`. It reports the `Actuators` the
+  converter produced next to the `Double_V` that was commanded (0.1 × scale 1000
+  is `velocity: 100`, the direct path's level), the three `servo_<i>` values the
+  `pos_cmd_map` positions produced (0.4 from the unscaled aux channels, the direct
+  path's target), and the second pose report. It also records the subscriber count
+  of `command/raw_actuators`, which is the converter.
+  If no `Actuators` message appears on `command/motor_speed` after that publish,
+  the converter is not consuming the raw command (not built, not mounted, or not
+  loaded) and the check stops non-zero saying so, instead of reporting a healthy
+  run in which nothing moved.
 - Captures `gz topic -f` for 5 s per topic and reports the observed rate.
 
 ### What it writes
@@ -332,9 +446,13 @@ prints the script's own contract.
 | --- | --- |
 | `summary.txt` | what the check printed, in the same words |
 | `imu.rate`, `air_pressure.rate`, `magnetometer.rate`, `navsat.rate`, `pose.rate` | the `gz topic -f` output of each topic |
-| `pose-before.txt`, `pose-after.txt` | one `/world/default/pose/info` sample each, around the commands |
-| `motor-speed-echo.txt` | the `Actuators` message the check's command produced |
+| `pose-before-direct.txt`, `pose-after-direct.txt` | one `/world/default/pose/info` sample each, around the direct commands |
+| `pose-before-converted.txt`, `pose-after-converted.txt` | the same pair around the `Double_V` command |
+| `motor-speed-echo-direct.txt` | the `Actuators` message the direct command produced |
+| `motor-speed-echo-converted.txt` | the `Actuators` message the converter produced |
+| `servo_0-echo-converted.txt`, `servo_1-echo-converted.txt`, `servo_2-echo-converted.txt` | the `Double` each joint received through `pos_cmd_map` |
 | `motor-speed-info.txt` | `gz topic -i` for the motor topic: type and subscribers (four expected) |
+| `raw-actuators-info.txt` | `gz topic -i` for the converter's input: type and subscriber (one expected) |
 | `topics.txt`, `topics-available.txt` | the expected topics and what `gz topic -l` listed |
 | `gazebo-version.txt` | `gz sim --versions`, the resolved version for the run record |
 
@@ -349,18 +467,35 @@ prints the script's own contract.
 - **The pose topic.** `/model/x500_gimbal/pose` has no `update_rate` to agree
   with: `PosePublisher` emits once per simulation step, so at the world's 250 Hz
   physics it looks like 250 Hz. The rate is recorded, never compared.
-- **The motion.** The rotors turn (their orientations change, and the ccw/cw pair
-  turns the other way) and the three gimbal links travel; `base_link` keeps its
-  altitude. This is the headless view of the response — the same pose topic the
-  `gz_agent` reads — so a display is not needed. Watching the GUI is a bonus, not
-  a requirement.
+- **The motion, per path.** Each path has its own before/after pair and its own
+  section. The rotors turn (their orientations change, and the ccw/cw pair turns
+  the other way) and the three gimbal links travel on both paths; `base_link`
+  keeps its altitude. Same links, same direction — that is what shows the
+  converted path reaches the same actuators, not merely that something published.
+- **The arithmetic.** The converted section prints the commanded `Double_V` and
+  the `Actuators` it produced: `0.1` on the four motor channels must read as four
+  `velocity: 100`. It is evidence of a conversion, not only of a publish, because
+  `command/motor_speed` is the direct path's input and nothing else here writes
+  it. The `servo_<i>-echo-converted.txt` files show the `pos_cmd_map` positions:
+  `servo_0/1/2` must read **0.4**, the value of aux channels 4/5/6 rather than the
+  0.1 the motors received, which is what proves the joints are taken from the aux
+  outputs and not from the motor channels. The joint controllers clamp both paths
+  to `cmd_max` 0.3, so the same clamped travel appears on both.
 - **What is not judged.** The start-up transient, rate jitter, and Gazebo's
   shutdown message (see [Cautions](#cautions)) are recorded deviations, not
   failures. The check exits 0 when it produced its evidence even if a rate is
   outside tolerance, and non-zero only for a mechanical failure: no running
-  world, a required topic or link that never appears, a rejected publish, an
-  unwritable output directory, a bad argument. Pass or fail for the observations
-  is the reader's call.
+  world, a required topic or link that never appears, a rejected publish, no
+  converted output after the `Double_V` publish, an unwritable output directory,
+  a bad argument. Pass or fail for the observations is the reader's call.
+- **A converter that is not there.** Point `PX4_HITL_GZ_PACKAGE` at a package
+  whose `gz-plugins/` is empty (for example a copy with the library removed) and
+  the world still runs: Gazebo logs a failed plugin load, the direct path still
+  moves the model, and the check exits non-zero at the converted path, naming the
+  missing `Actuators` on `command/motor_speed`. That is the fail-loudly case for a
+  bundle that ships no usable converter. (A package directory with no
+  `gz-plugins/` at all is refused earlier by `run-model-check.sh`, because compose
+  would create the missing bind source as an empty root-owned directory.)
 
 ## What the model should show
 
@@ -457,28 +592,34 @@ the camera's frame rate is unchanged.
 
 ## Cautions
 
-- **The resources, the entrypoint and the check must be mounted, not copied.**
-  Every service in `docker-compose.yml` mounts
+- **The resources, the entrypoint, the check and the converter must be mounted,
+  not copied.** Every service in `docker-compose.yml` mounts
   `../../resources/px4_hitl_gz/gazebo-resources` at `/gazebo-resources:ro`,
-  `./entrypoint.sh` at `/usr/local/bin/px4-hitl-gz-entrypoint:ro` and
-  `./check-model.sh` at `/usr/local/bin/px4-hitl-gz-check-model:ro`. A hand-run
-  `docker run` has to mount all three, because neither the entrypoint nor the
-  check is in the image and the entrypoint hardcodes `/gazebo-resources` as the
-  resource root:
+  `./entrypoint.sh` at `/usr/local/bin/px4-hitl-gz-entrypoint:ro`,
+  `./check-model.sh` at `/usr/local/bin/px4-hitl-gz-check-model:ro` and the
+  runtime package's `gz-plugins/` at `/gazebo-plugins:ro`. A hand-run
+  `docker run` has to mount all four, because none of them is in the image and
+  the entrypoint hardcodes `/gazebo-resources` as the resource root and
+  `/gazebo-plugins` as the plugin search path:
 
   ```sh
+  PKG=${PX4_HITL_GZ_PACKAGE:-$PWD/../../install/package/px4_hitl_gz}
   docker run --rm \
     -v "$PWD/../../resources/px4_hitl_gz/gazebo-resources:/gazebo-resources:ro" \
     -v "$PWD/entrypoint.sh:/usr/local/bin/px4-hitl-gz-entrypoint:ro" \
     -v "$PWD/check-model.sh:/usr/local/bin/px4-hitl-gz-check-model:ro" \
+    -v "$PKG/gz-plugins:/gazebo-plugins:ro" \
     px4_hitl_gz-gazebo:local --headless
   ```
 
   The entrypoint sets `GZ_SIM_RESOURCE_PATH` to the mount's `models/` directory
   itself, because Gazebo resolves `model://<name>` against the listed directory;
-  pointing it at `gazebo-resources` alone makes every include fail. Without the
-  check mount, `px4-hitl-gz-check-model` simply is not there; the check itself
-  needs nothing else.
+  pointing it at `gazebo-resources` alone makes every include fail. It sets
+  `GZ_SIM_SYSTEM_PLUGIN_PATH` to `/gazebo-plugins` for the same reason: that is
+  the one directory the converter can come from, and it warns at start-up when
+  the library is not there. Without the check mount,
+  `px4-hitl-gz-check-model` simply is not there; the check itself needs nothing
+  else.
 - **Gazebo's unclean shutdown is not a model fault.** Gazebo sometimes reports
   `corrupted size vs. prev_size` (or a similar allocator message) while it tears
   down, and may exit non-zero on Ctrl-C. That is recorded as environment risk
