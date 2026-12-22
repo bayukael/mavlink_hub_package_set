@@ -35,10 +35,12 @@ separately against a bundle install prefix, and it needs the hub, not Gazebo.
 
 - Docker (with the compose plugin) on the machine that runs the demo.
 - Network access while the image is built (the OSRF apt repository).
-- An NVIDIA GPU with the
-  [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
-  for the two GPU modes (`gazebo`, `gazebo-headless`). See
-  [Rendering](#rendering).
+- **An NVIDIA GPU**, with the
+  [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html),
+  for the two GPU modes (`gazebo`, `gazebo-headless`). "GPU" in this kit always
+  means an NVIDIA GPU: the GPU request, the driver capabilities and the EGL/GLX
+  vendor pins are all NVIDIA-specific, and neither AMD nor Intel GPUs are wired
+  up. Use the two no-gpu modes on those machines. See [Rendering](#rendering).
 - A display, `DISPLAY` and **`XAUTHORITY` set** for the two GUI modes (`gazebo`,
   `gazebo-gui-no-gpu`): they mount the file that variable names as the
   container's X cookie. See [GUI](#gui).
@@ -263,7 +265,16 @@ no motors turning; without motor commands it stays there.
 still creates an offscreen context, because the gimbal camera is a sensor like
 any other. The four HIL sensors (IMU, air pressure, magnetometer, NavSat) do not
 render at all, so the two no-gpu services run the whole demo on llvmpipe.
-`gazebo` and `gazebo-headless` ask for the host's NVIDIA GPU instead:
+`gazebo` and `gazebo-headless` ask for the host's NVIDIA GPU instead.
+
+The GPU modes are **NVIDIA-only by construction**, not merely tested on NVIDIA:
+`gpus: all` becomes an NVIDIA device request, `NVIDIA_DRIVER_CAPABILITIES`
+selects which driver libraries are mounted, and the two vendor variables name
+NVIDIA's EGL and GLX implementations by file. On an AMD or Intel machine the GPU
+modes fail rather than fall back, and the supported answer is the matching
+no-gpu mode, which needs no GPU at all. Making the GPU modes vendor-neutral would
+mean a second set of services (Mesa's `dri` drivers plus `/dev/dri`), which this
+kit deliberately does not carry.
 
 ```yaml
 gpus: all

@@ -19,6 +19,10 @@
 # `gazebo-headless-no-gpu` renders with llvmpipe. The four HIL sensors need no
 # rendering at all. See "Rendering" and "GUI" in README.md.
 #
+# The two GPU modes assume an NVIDIA GPU with the NVIDIA container toolkit: the
+# device request, the driver capabilities and the EGL/GLX vendor pins are all
+# NVIDIA-specific. On an AMD or Intel machine, use the two no-gpu modes.
+#
 # The resources are mounted rather than baked into the image, so an SDF edit is
 # picked up by the next `docker compose up` with no rebuild. They are mounted
 # read-only, and only the service that needs a mount lists it: compose has no
