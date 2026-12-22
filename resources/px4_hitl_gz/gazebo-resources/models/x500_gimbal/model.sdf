@@ -24,17 +24,23 @@
       <publish_visual_pose>false</publish_visual_pose>
       <use_pose_vector_msg>true</use_pose_vector_msg>
     </plugin>
-    <!-- The agent publishes gz::msgs::Double_V on <model>/command/raw_actuators;
-         this converter applies the per-channel scale and offset and republishes
-         them in the form the model consumes: gz::msgs::Actuators for the four
-         rotors and one gz::msgs::Double per joint on /model/<model>/servo_<i>.
+    <!-- The agent publishes gz::msgs::Double_V on <model>/command/raw_actuators,
+         one value per HIL_ACTUATOR_CONTROLS output: channels 0..3 are the four
+         motors and the aux outputs follow them. This converter applies the
+         per-channel scale and offset and republishes that input in the form the
+         model consumes: gz::msgs::Actuators for the four rotors and one
+         gz::msgs::Double per joint on /model/<model>/servo_<i>.
          scale 1000 matches MulticopterMotorModel's maxRotVelocity, so PX4's
          normalised 0..1 motor output becomes the rotor's rad/s (0.1 -> 100 like
-         the direct path). vel_cmd_map is the identity, preserving the upstream
-         rotor order 0..3 (ccw/ccw/cw/cw); pos_cmd_map is the identity because
-         the gimbal's servo_0..2 already carry the roll/pitch/yaw order. The
-         plugin derives the <model> part from the model it is attached to, which
-         `include merge='true'` makes x500_gimbal. -->
+         the direct path). The scale list covers the four motors only: the
+         converter's documented fallback scales every other channel by 1.0 with
+         offset 0.0, so the aux channels carry the gimbal angle in radians.
+         vel_cmd_map is the identity, preserving the upstream rotor order 0..3
+         (ccw/ccw/cw/cw). pos_cmd_map takes the gimbal from the aux channels,
+         not from the motors: servo_<list position> <- input channel, so
+         servo_0 (roll), servo_1 (pitch) and servo_2 (yaw) read channels 4, 5
+         and 6. The plugin derives the <model> part from the model it is
+         attached to, which `include merge='true'` makes x500_gimbal. -->
     <plugin filename="libpendarlab-gz_double_v_bridge.so"
       name="pendarlab::plugin::gz::DoubleVBridge">
       <input_subtopic>command/raw_actuators</input_subtopic>
@@ -42,7 +48,7 @@
       <scale>1000 1000 1000 1000</scale>
       <offset>0 0 0 0</offset>
       <vel_cmd_map>0 1 2 3</vel_cmd_map>
-      <pos_cmd_map>0 1 2</pos_cmd_map>
+      <pos_cmd_map>4 5 6</pos_cmd_map>
     </plugin>
   </model>
 </sdf>

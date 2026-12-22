@@ -92,7 +92,12 @@ these changes:
    `gz.msgs.Double_V` on `/x500_gimbal/command/raw_actuators` into the
    `gz.msgs.Actuators` the four rotors consume and the `gz.msgs.Double` each
    gimbal joint consumes, with `scale 1000 1000 1000 1000`, `offset 0 0 0 0`,
-   `vel_cmd_map 0 1 2 3` and `pos_cmd_map 0 1 2`. The library is not part of this
+   `vel_cmd_map 0 1 2 3` and `pos_cmd_map 4 5 6`. The agent publishes one value
+   per `HIL_ACTUATOR_CONTROLS` output — channels 0..3 are the motors, the aux
+   outputs follow — so the scale list covers the motors only and the converter's
+   documented fallback (1.0/0.0) passes the aux channels through as the gimbal
+   angle in radians. `pos_cmd_map` therefore takes the gimbal from channels 4, 5
+   and 6, not from the motor channels. The library is not part of this
    tree: it ships in the bundle's runtime package under `gz-plugins/`, and Gazebo
    finds it through `GZ_SIM_SYSTEM_PLUGIN_PATH` (the package's `gz-env.sh`, or
    the test kit's entrypoint).
@@ -174,17 +179,20 @@ and the model is commanded on:
 
 | Topic | Type | Consumer |
 | --- | --- | --- |
-| `/x500_gimbal/command/raw_actuators` | `gz.msgs.Double_V` (four channels) | `gz_double_v_bridge`, which converts it to the rows below |
+| `/x500_gimbal/command/raw_actuators` | `gz.msgs.Double_V`, one value per actuator output (motors 0..3, gimbal aux 4..6) | `gz_double_v_bridge`, which converts it to the rows below |
 | `/x500_gimbal/command/motor_speed` | `gz.msgs.Actuators` (4 velocities) | the four `MulticopterMotorModel` rotors |
 | `/model/x500_gimbal/servo_0` | `gz.msgs.Double` | roll joint (`cgo3_horizontal_arm_joint`) |
 | `/model/x500_gimbal/servo_1` | `gz.msgs.Double` | pitch joint (`cgo3_camera_joint`) |
 | `/model/x500_gimbal/servo_2` | `gz.msgs.Double` | yaw joint (`cgo3_vertical_arm_joint`) |
 
-`command/raw_actuators` is the path the `gz_agent` drives: PX4's normalised 0..1
-motor output arrives there and the converter's `scale 1000` turns it into the
-rotor's rad/s, so 0.1 on all four channels is 100 on all four rotors. The two
-paths into the model are not independent: `command/motor_speed` is both the
-converter's output and the rotors' input, so drive one path at a time.
-`servo_<i>` carries the converter's `pos_cmd_map` entry positionally — the value
-is the mapped input channel's scaled value, and the stock `JointPositionController`
-clamps it to its own `cmd_min`/`cmd_max`.
+`command/raw_actuators` is the path the `gz_agent` drives: one value per
+`HIL_ACTUATOR_CONTROLS` output, where channels 0..3 are the four motors and the
+aux outputs follow. The converter's `scale 1000` turns a motor channel into the
+rotor's rad/s, so 0.1 on channels 0..3 is 100 on the four rotors; the four-entry
+scale list leaves channels 4 and up at the documented 1.0 fallback, so an aux
+channel carries the gimbal angle in radians. `servo_0`, `servo_1` and `servo_2`
+are fed from channels 4, 5 and 6 through `pos_cmd_map` — list position, not the
+mapped channel, names the servo — and the stock `JointPositionController` clamps
+the value to its own `cmd_min`/`cmd_max`. The two paths into the model are not
+independent: `command/motor_speed` is both the converter's output and the rotors'
+input, so drive one path at a time.

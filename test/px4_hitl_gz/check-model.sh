@@ -57,12 +57,13 @@ no_world_polls=10
 motor_command=100
 # 0.4 rad is plainly visible travel on all three gimbal joints.
 gimbal_command=0.4
-# The converted path's input is a normalised motor value, as PX4 sends it: the
-# model's scale 1000 and offset 0 make 0.1 the direct path's 100 on the rotors,
-# so the two motion reports are comparable and the model still does not lift.
-# The joints get the same scaled value through pos_cmd_map (0.1 -> 100, which the
-# stock JointPositionController clamps to its own 0.3 limit, exactly as it clamps
-# the direct path's 0.4).
+# The converted path's input has the shape the agent sends: one value per
+# HIL_ACTUATOR_CONTROLS output, the four motors on channels 0..3 and the aux
+# outputs after them. 0.1 on the motor channels is the direct path's 100 after the
+# model's scale 1000, so the two motion reports are comparable and the model still
+# does not lift. The gimbal aux channels are not scaled - the model's scale list
+# covers the motors only, which leaves them at the converter's 1.0 fallback - so
+# the direct path's 0.4 there is the joint target both paths then clamp alike.
 converted_command=0.1
 
 usage() {
@@ -85,12 +86,14 @@ Two paths into the model, one at a time, because both write
 output):
   direct     gz.msgs.Actuators 100 on command/motor_speed and gz.msgs.Double 0.4
              on /model/x500_gimbal/servo_{0,1,2};
-  converted  gz.msgs.Double_V 0.1 on all four channels of
-             command/raw_actuators, which the model's gz_double_v_bridge converts
-             to Actuators 100 and to the servo values - so the rotors turn and
-             the joints travel through that path as well. The converter ships in
-             a built runtime package's gz-plugins/, so that package has to be
-             built before this path can work.
+  converted  gz.msgs.Double_V on command/raw_actuators - 0.1 on the four motor
+             channels and 0.4 on the three gimbal aux channels - which the
+             model's gz_double_v_bridge converts to Actuators 100 and to the
+             servo values, so the rotors turn and the joints travel through that
+             path as well. The joints read the aux channels (pos_cmd_map 4 5 6)
+             and are not scaled, so they land on the direct path's target. The
+             converter ships in a built runtime package's gz-plugins/, so that
+             package has to be built before this path can work.
 
 Everything is fixed: world `default`, vehicle `x500_gimbal`, and the output
 directory /tmp/px4-hitl-gz-check (recreated on every run). 100 spins the rotors
@@ -257,8 +260,11 @@ command_model_converted() {
     servo_echo_pids="$servo_echo_pids $!"
   done
   sleep 1
+  # The values are the shape the agent sends: the four motor channels first, then
+  # the aux channels the model's pos_cmd_map reads the gimbal from. The joint
+  # value is the direct path's, so the two motion reports stay comparable.
   publish "$raw_topic" gz.msgs.Double_V \
-    "data: $converted_command data: $converted_command data: $converted_command data: $converted_command"
+    "data: $converted_command data: $converted_command data: $converted_command data: $converted_command data: $gimbal_command data: $gimbal_command data: $gimbal_command"
   wait "$motor_echo_pid" || true
   # shellcheck disable=SC2086
   for pid in $servo_echo_pids; do wait "$pid" || true; done
@@ -269,7 +275,7 @@ command_model_converted() {
   # path this task exists to prove has not been exercised at all.
   [ -s "$out_dir/motor-speed-echo-converted.txt" ] \
     || die "no Actuators on $motor_topic after publishing Double_V on $raw_topic: the converter did not consume the raw actuator command (is a built runtime package mounted at /gazebo-plugins, and did the model's gz_double_v_bridge plugin load?)"
-  say "converted command: gz.msgs.Double_V $converted_command on all four channels of $raw_topic"
+  say "converted command: gz.msgs.Double_V $converted_command x4 on channels 0..3 (motors), $gimbal_command x3 on channels 4..6 (gimbal aux) of $raw_topic"
   say "converted output:  $(tr -s ' \n' ' ' < "$out_dir/motor-speed-echo-converted.txt") on $motor_topic"
   for servo in 0 1 2; do
     if [ -s "$out_dir/servo_${servo}-echo-converted.txt" ]; then
@@ -399,7 +405,7 @@ capture_pose "$out_dir/pose-after-direct.txt"
 report_motion "$out_dir/pose-before-direct.txt" "$out_dir/pose-after-direct.txt" "direct path"
 
 say ""
-say "converted path: Double_V $converted_command on $raw_topic through gz_double_v_bridge"
+say "converted path: Double_V $converted_command x4 (motors) + $gimbal_command x3 (gimbal aux) on $raw_topic through gz_double_v_bridge"
 rest_model
 sleep "$observe_seconds"
 capture_pose "$out_dir/pose-before-converted.txt"

@@ -289,7 +289,7 @@ The model is commanded on:
 
 | Topic | Type | Consumer |
 | --- | --- | --- |
-| `/x500_gimbal/command/raw_actuators` | `gz.msgs.Double_V`, four channels | `gz_double_v_bridge`, which converts it into the two rows below |
+| `/x500_gimbal/command/raw_actuators` | `gz.msgs.Double_V`, one value per actuator output (motors 0..3, gimbal aux 4..6) | `gz_double_v_bridge`, which converts it into the two rows below |
 | `/x500_gimbal/command/motor_speed` | `gz.msgs.Actuators`, four velocities | the four stock `MulticopterMotorModel` rotors |
 | `/model/x500_gimbal/servo_0` | `gz.msgs.Double` | roll joint (`cgo3_horizontal_arm_joint`) |
 | `/model/x500_gimbal/servo_1` | `gz.msgs.Double` | pitch joint (`cgo3_camera_joint`) |
@@ -301,14 +301,18 @@ both the converter's output and the rotors' input. Drive one path at a time.
 
 - **Direct.** `gz.msgs.Actuators` on `command/motor_speed` and `gz.msgs.Double`
   on `servo_<i>`, which is what the converter produces.
-- **Converted.** `gz.msgs.Double_V` on `command/raw_actuators`. The model's
-  plugin block applies `scale 1000 1000 1000 1000`, `offset 0 0 0 0`,
-  `vel_cmd_map 0 1 2 3` and `pos_cmd_map 0 1 2`, so a value arrives on the rotors
-  multiplied by 1000 (0.1 → 100, the same level as the direct example below), and
-  `servo_<i>` takes its value from `pos_cmd_map` positionally — with the identity
-  map, channel 0, 1 and 2. The stock `JointPositionController` clamps either value
-  to its own `cmd_min`/`cmd_max` (±0.3), which is why a direct 0.4 and a converted
-  100 move the joints to the same place.
+- **Converted.** `gz.msgs.Double_V` on `command/raw_actuators`, carrying the
+  values of a `HIL_ACTUATOR_CONTROLS` message: the four motor channels (0..3)
+  first, then the aux outputs. The model's plugin block applies
+  `scale 1000 1000 1000 1000`, `offset 0 0 0 0`, `vel_cmd_map 0 1 2 3` and
+  `pos_cmd_map 4 5 6`, so a motor value arrives on the rotors multiplied by 1000
+  (0.1 → 100, the same level as the direct example below), while `servo_0`,
+  `servo_1` and `servo_2` read channels 4, 5 and 6 — the gimbal aux outputs, not
+  the motors. The four-entry scale list covers the motors only, so those channels
+  keep the converter's documented 1.0 fallback and carry the gimbal angle in
+  radians (0.4 → 0.4). The stock `JointPositionController` then clamps to its own
+  `cmd_min`/`cmd_max` (±0.3), which is why a direct 0.4 and a converted 0.4 move
+  the joints to the same place.
 
 For a hand check, publishing a value on one of them is enough to see a reaction
 (100 spins the rotors without lifting the model; 900 lifts it):
@@ -319,13 +323,16 @@ docker compose exec "$SVC" gz topic -t /model/x500_gimbal/servo_0 \
 docker compose exec "$SVC" gz topic -t /x500_gimbal/command/motor_speed \
   -m gz.msgs.Actuators -p "velocity: 100 velocity: 100 velocity: 100 velocity: 100"
 docker compose exec "$SVC" gz topic -t /x500_gimbal/command/raw_actuators \
-  -m gz.msgs.Double_V -p "data: 0.1 data: 0.1 data: 0.1 data: 0.1"
+  -m gz.msgs.Double_V \
+  -p "data: 0.1 data: 0.1 data: 0.1 data: 0.1 data: 0.4 data: 0.4 data: 0.4"
 ```
 
 The third command is the converted path: watch
-`gz topic -e -t /x500_gimbal/command/motor_speed` in another shell and the four
-velocities read 100. If nothing appears there, the converter did not load: check
-that the package's `gz-plugins/` is mounted and that the run's log has no
+`gz topic -e -t /x500_gimbal/command/motor_speed` and
+`gz topic -e -t /model/x500_gimbal/servo_0` in other shells — the four velocities
+read 100 and the joint reads 0.4 (which the controller clamps to 0.3). If nothing
+appears on the motor topic, the converter did not load: check that the package's
+`gz-plugins/` is mounted and that the run's log has no
 `Failed to load system plugin [libpendarlab-gz_double_v_bridge.so]` line.
 
 ## Model check
@@ -407,13 +414,15 @@ prints the script's own contract.
   used 900, which does lift; do not reuse it.)
 - **Converted path.** Returns the model to rest (both paths write
   `command/motor_speed`, so one would otherwise be mistaken for the other), then
-  publishes `gz.msgs.Double_V` **0.1** on all four channels of
-  `/x500_gimbal/command/raw_actuators` after starting subscribers on
+  publishes `gz.msgs.Double_V` on `/x500_gimbal/command/raw_actuators` — **0.1**
+  on the four motor channels and **0.4** on the three gimbal aux channels, the
+  shape a `HIL_ACTUATOR_CONTROLS` message has — after starting subscribers on
   `command/motor_speed` and `servo_{0,1,2}`. It reports the `Actuators` the
-  converter produced next to the `Double_V` that was commanded — 0.1 × scale 1000
-  is `velocity: 100`, the direct path's level — the three `servo_<i>` values the
-  `pos_cmd_map` positions produced, and the second pose report. It also records
-  the subscriber count of `command/raw_actuators`, which is the converter.
+  converter produced next to the `Double_V` that was commanded (0.1 × scale 1000
+  is `velocity: 100`, the direct path's level), the three `servo_<i>` values the
+  `pos_cmd_map` positions produced (0.4 from the unscaled aux channels, the direct
+  path's target), and the second pose report. It also records the subscriber count
+  of `command/raw_actuators`, which is the converter.
   If no `Actuators` message appears on `command/motor_speed` after that publish,
   the converter is not consuming the raw command (not built, not mounted, or not
   loaded) and the check stops non-zero saying so, instead of reporting a healthy
@@ -453,12 +462,14 @@ prints the script's own contract.
   keeps its altitude. Same links, same direction — that is what shows the
   converted path reaches the same actuators, not merely that something published.
 - **The arithmetic.** The converted section prints the commanded `Double_V` and
-  the `Actuators` it produced: `0.1` on four channels must read as four
+  the `Actuators` it produced: `0.1` on the four motor channels must read as four
   `velocity: 100`. It is evidence of a conversion, not only of a publish, because
   `command/motor_speed` is the direct path's input and nothing else here writes
-  it. The `servo-*-echo-converted.txt` files show the `pos_cmd_map` positions
-  receiving their mapped channel's scaled value; the joint controllers clamp it,
-  so the same clamped travel appears on both paths.
+  it. The `servo_<i>-echo-converted.txt` files show the `pos_cmd_map` positions:
+  `servo_0/1/2` must read **0.4**, the value of aux channels 4/5/6 rather than the
+  0.1 the motors received, which is what proves the joints are taken from the aux
+  outputs and not from the motor channels. The joint controllers clamp both paths
+  to `cmd_max` 0.3, so the same clamped travel appears on both.
 - **What is not judged.** The start-up transient, rate jitter, and Gazebo's
   shutdown message (see [Cautions](#cautions)) are recorded deviations, not
   failures. The check exits 0 when it produced its evidence even if a rate is
