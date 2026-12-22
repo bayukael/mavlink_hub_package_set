@@ -24,8 +24,7 @@ test/px4_hitl_gz/
 ├── README.md            # this file
 ├── Dockerfile           # ubuntu:jammy + gz-harmonic (OSRF apt repository)
 ├── entrypoint.sh        # prepares Gazebo's environment, runs `gz sim -r` on the world
-├── docker-compose.yml   # mounts the resource tree read-only, sets GZ_SIM_RESOURCE_PATH
-├── docker-compose.gui.yml  # GUI overlay: X socket, X cookie, /dev/dri, --gui
+├── docker-compose.yml   # three run modes: headless, headless+gpu, gui (profiles)
 └── fake-autopilot/      # the MAVLink HIL test double (a separate CMake project)
 ```
 
@@ -36,13 +35,14 @@ separately against a bundle install prefix, and it needs the hub, not Gazebo.
 
 - Docker (with the compose plugin) on the machine that runs the demo.
 - Network access while the image is built (the OSRF apt repository).
-- A display only for the GUI mode; the headless mode needs none. The GUI overlay
-  additionally needs `DISPLAY` and **`XAUTHORITY` set**: it mounts the file that
-  variable names as the container's X cookie. See [GUI](#gui).
+- Nothing else for `docker compose up`: it runs headless on software OpenGL.
 - An NVIDIA GPU with the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
-  for the hardware-rendering default in `docker-compose.yml`. Without one, the
-  demo still runs: see [Rendering](#rendering).
+  only for the `gpu` and `gui` services, which render on the GPU. See
+  [Rendering](#rendering).
+- A display, `DISPLAY` and **`XAUTHORITY` set** only for the `gui` service: it
+  mounts the file that variable names as the container's X cookie. See
+  [GUI](#gui).
 - No autopilot, no hub and no hardware. The kit runs Gazebo alone; the `gz_agent`
   runs on the host side when the full loop is assembled.
 
@@ -59,44 +59,51 @@ build works from a clean clone.
 
 ## How to run
 
-Headless (the default, and the unattended path):
+Three services in one file. The two GPU ones sit behind compose profiles, so
+`docker compose up` never touches a GPU or a display:
 
-```sh
-cd test/px4_hitl_gz
-docker compose up --build      # Ctrl-C to stop
-```
+| Command | Service | Renders on |
+| --- | --- | --- |
+| `docker compose up --build` | `gazebo` | software (llvmpipe) |
+| `docker compose --profile gpu up gazebo-gpu` | `gazebo-gpu` | the GPU, offscreen |
+| `docker compose --profile gui up gazebo-gui` | `gazebo-gui` | the GPU, in a window |
 
-The container starts `gz sim -r -s --headless-rendering` on `worlds/default.sdf`
-with `GZ_SIM_RESOURCE_PATH` pointing at the mounted `models/` directory. All five
-topics publish, but there is no GUI window: inspect them from a shell in the same
-container (below) or from the host with the same `GZ_PARTITION`.
+All three run `gz sim -r` on `worlds/default.sdf`, with `GZ_SIM_RESOURCE_PATH`
+pointing at the mounted `models/` directory, and all five topics publish. They
+differ only in how the camera's frames are produced and whether a window exists.
+Ctrl-C stops a run; Gazebo's unclean shutdown message is expected (see
+[Cautions](#cautions)).
+
+The default service is the unattended path and needs nothing but Docker. Anything
+that inspects a run (`docker compose exec ...` below) uses the service name of the
+mode you started.
 
 ### GUI
 
-The base compose file deliberately has no display wiring, so it runs unattended
-anywhere. The GUI is an overlay on top of it:
+The `gui` profile adds the display wiring the other two services deliberately
+lack: compose has no conditional mounts, and a bind source that does not exist is
+silently created as an empty root-owned directory on the host.
 
 ```sh
 cd test/px4_hitl_gz
-docker compose -f docker-compose.yml -f docker-compose.gui.yml run --rm gazebo
+docker compose --profile gui up gazebo-gui          # Ctrl-C to stop
+docker compose --profile gui run --rm gazebo-gui    # returns when the window closes
 ```
 
-`up` works too (the overlay sets the service command to `--gui`); `run` returns
-to the shell when the window closes.
-
-The overlay needs three things from the host, and all three are environment, not
+It needs three things from the host, and all three are environment, not
 configuration:
 
-- **`DISPLAY`** — the overlay refuses to start without it. A GUI with no display
-  fails deep inside Qt instead, with a stack trace that says nothing useful.
-- **`XAUTHORITY` must be set** — it is the path of the session's X cookie, and
-  the overlay mounts that file at `/root/.Xauthority` (the container runs as
-  root, so that is where Xlib looks). A GDM/Xorg session has something like
-  `/run/user/1000/gdm/Xauthority`. Confirm both with:
+- **`DISPLAY`** — the service refuses to start without it, with a message from
+  `docker compose config`. A GUI with no display fails deep inside Qt otherwise,
+  printing a stack trace that says nothing useful.
+- **`XAUTHORITY` must be set** — the path of the session's X cookie. The service
+  mounts that file at `/root/.Xauthority`, because the container runs as root and
+  that is where Xlib looks. A GDM/Xorg session has something like
+  `/run/user/<uid>/gdm/Xauthority`. Confirm both with:
   ```sh
   echo "DISPLAY=$DISPLAY"; echo "XAUTHORITY=$XAUTHORITY"
   ```
-- A reachable X server — the overlay mounts `/tmp/.X11-unix`.
+- A reachable X server — the service mounts `/tmp/.X11-unix`.
 
 If the run still prints
 
@@ -109,30 +116,26 @@ then the mounted cookie is not the one that display accepts: `XAUTHORITY` is
 empty, or it points at another session's file. Either point it at the right file
 
 ```sh
-XAUTHORITY=/path/to/cookie \
-  docker compose -f docker-compose.yml -f docker-compose.gui.yml run --rm gazebo
+XAUTHORITY=/path/to/cookie docker compose --profile gui run --rm gazebo-gui
 ```
 
 or authorize the container's root user on the display and skip the cookie:
 
 ```sh
 xhost +SI:localuser:root     # local connections for uid 0 only, once per X session
-docker compose -f docker-compose.yml -f docker-compose.gui.yml up
+docker compose --profile gui up gazebo-gui
 xhost -SI:localuser:root     # revoke when done
 ```
 
 `xhost +` is deliberately not the recipe here: it opens the display to every
 local user and to remote hosts.
 
-Two overlay details worth knowing: `QT_X11_NO_MITSHM=1` with `shm_size: 1gb`
-keeps Qt off the shared-memory image path, and `/dev/dri` is mounted because Qt
-draws its window through **GLX**, which is Mesa on this image and needs the DRM
-device — independent of the NVIDIA EGL vendor that the headless path pins (see
-[Rendering](#rendering)). Forcing `__GLX_VENDOR_LIBRARY_NAME=nvidia` instead
-fails to create the context on a PRIME/Xorg session.
-
-GUI rendering is a convenience; the headless path is what the follow-up checks
-use, and the GUI adds nothing to the sensor topics.
+`QT_X11_NO_MITSHM=1` with `shm_size: 1gb` keeps Qt off the shared-memory image
+path. Both GPU services also set `__GLX_VENDOR_LIBRARY_NAME=nvidia` and
+`__NV_PRIME_RENDER_OFFLOAD=1`, so the window itself is drawn on the GPU: GLX is
+the half that the EGL vendor pin does not cover, and on a PRIME/Optimus host the
+vendor name alone fails to create the context. The GUI adds nothing to the sensor
+topics; the default service is what the follow-up checks use.
 
 ### Entrypoint options
 
@@ -232,16 +235,19 @@ no motors turning; without motor commands it stays there.
 
 ## Rendering
 
-The four HIL sensors (IMU, air pressure, magnetometer, NavSat) do not render
-anything, so the demo passes with no GPU at all. The gimbal camera does render,
-and `docker-compose.yml` asks for the host's NVIDIA GPU so that it renders in
-hardware:
+"Headless" means no window, not no rendering: `gz sim -s --headless-rendering`
+still creates an offscreen context, because the gimbal camera is a sensor like
+any other. The four HIL sensors (IMU, air pressure, magnetometer, NavSat) do not
+render at all, so `docker compose up` runs the whole demo on llvmpipe with no
+GPU involved. The `gpu` and `gui` services ask for the host's NVIDIA GPU instead:
 
 ```yaml
 gpus: all
 environment:
   NVIDIA_DRIVER_CAPABILITIES: all
   __EGL_VENDOR_LIBRARY_FILENAMES: /usr/share/glvnd/egl_vendor.d/10_nvidia.json
+  __GLX_VENDOR_LIBRARY_NAME: nvidia
+  __NV_PRIME_RENDER_OFFLOAD: "1"
   LIBGL_ALWAYS_SOFTWARE: "0"
 ```
 
@@ -254,47 +260,46 @@ Each line has a job:
   to be registered in the daemon, which needs a Docker restart.)
 - `NVIDIA_DRIVER_CAPABILITIES: all` — the default is `compute,utility`, which
   carries no GL/EGL libraries; `all` adds `graphics`, which ogre2 needs.
-- `__EGL_VENDOR_LIBRARY_FILENAMES` — the actual fix for
-  `libEGL warning: egl: failed to create dri2 screen`. Both Mesa
-  (`50_mesa.json`) and the NVIDIA driver (`10_nvidia.json`) register a GLVND EGL
-  vendor, and GLVND picks Mesa's, which tries to open a DRI2/DRM screen and fails
-  in a container. Naming only the NVIDIA vendor file makes the offscreen EGL
-  context the GPU one.
+- `__EGL_VENDOR_LIBRARY_FILENAMES` — the fix for
+  `libEGL warning: egl: failed to create dri2 screen`, and it is what the
+  **offscreen** path uses. Both Mesa (`50_mesa.json`) and the NVIDIA driver
+  (`10_nvidia.json`) register a GLVND EGL vendor, and GLVND picks Mesa's, which
+  tries to open a DRI2/DRM screen and fails in a container. Naming only the
+  NVIDIA file makes the EGL context the GPU one.
+- `__GLX_VENDOR_LIBRARY_NAME` + `__NV_PRIME_RENDER_OFFLOAD` — GLX is the other
+  half, and it is what Qt and the GUI's render engine use for a window. Without
+  them the window is drawn by Mesa on the integrated GPU even though the NVIDIA
+  GPU is present; on a PRIME/Optimus host the vendor name alone fails to create
+  the context. Inert in `gazebo-gpu`, where no GLX is opened.
 - `LIBGL_ALWAYS_SOFTWARE: "0"` — the image sets it to `1` and the entrypoint
   defaults it to `1` (`${LIBGL_ALWAYS_SOFTWARE:-1}`), so `"0"` is what stops
   llvmpipe from being forced.
 
-The `dri2` warning shows up on the host too whenever Mesa is the EGL vendor; it
-is not specific to the container and not a fault of the world.
+The `dri2` warning appears on the host too whenever Mesa is the EGL vendor; it is
+not specific to the container and not a fault of the world.
 
-To check what a run actually got, look at which EGL library the Gazebo process
-mapped — this is the ground truth, not the absence of warnings:
+To check what a run actually got, look at which library the Gazebo process
+mapped — that is the ground truth, not the absence of warnings:
 
 ```sh
-docker compose up -d
-docker compose exec gazebo sh -c \
-  'for p in $(pgrep -f "gz sim"); do grep -oE "libEGL_(nvidia|mesa)[^ ]*" /proc/$p/maps; done | sort -u'
+docker compose --profile gpu up -d gazebo-gpu
+docker compose --profile gpu exec gazebo-gpu sh -c \
+  'for p in $(pgrep -f "gz sim"); do grep -oE "lib(EGL|GLX)_(nvidia|mesa)[^ ]*" /proc/$p/maps; done | sort -u'
 ```
 
-`libEGL_nvidia.so.*` alone means hardware; a `libEGL_mesa.so.*` line means it fell
-back to software. The camera can be checked from the outside as well:
+`libEGL_nvidia.so.*` / `libGLX_nvidia.so.*` alone means hardware; a `_mesa` line
+means it fell back to software. `nvidia-smi pmon -c 1` on the host is the
+independent check: it lists the Gazebo process (as `G`, graphics) only when a GPU
+context exists. The camera can be checked from inside as well:
 
 ```sh
-docker compose exec gazebo gz topic -e -n 3 \
+docker compose --profile gpu exec gazebo-gpu gz topic -e -n 3 \
   -t /world/default/model/x500_gimbal/link/camera_link/sensor/camera/image
 ```
 
-To run on software rendering instead (no NVIDIA GPU, or a machine where the
-toolkit is not installed), remove the `gpus: all` line and the
-`__EGL_VENDOR_LIBRARY_FILENAMES` and `NVIDIA_DRIVER_CAPABILITIES` variables, and
-set `LIBGL_ALWAYS_SOFTWARE: "1"`. Everything except the camera's frame rate is
+Nothing has to be edited to run without a GPU or without the toolkit: plain
+`docker compose up` is that mode. Everything except the camera's frame rate is
 unchanged.
-
-All of the above is the **headless** path: `gz sim -s` renders offscreen through
-EGL, which is what the vendor-list line steers. The GUI overlay is a different
-path — Qt draws its window through GLX, which this image serves from Mesa, so
-the GUI needs `/dev/dri` and is unaffected by `__EGL_VENDOR_LIBRARY_FILENAMES`.
-See [GUI](#gui).
 
 ## Cautions
 
@@ -309,12 +314,12 @@ See [GUI](#gui).
   down, and may exit non-zero on Ctrl-C. That is recorded as environment risk
   R-03 in `artifacts/MHS-22-px4-hitl-gz-test-path.md`; treat it as an environment
   deviation, not as a failure of this world or model.
-- **Rendering falls back to software silently.** The GPU lines in
-  `docker-compose.yml` are the only thing that turns hardware rendering on; if
-  the toolkit is missing, Compose fails loudly (`could not select device driver
-  "" with capabilities: [[gpu]]`), but a misconfigured EGL vendor list degrades to
-  llvmpipe with only a `libEGL` warning. [`Rendering`](#rendering) says how to
-  check which one you got.
+- **Rendering falls back to software silently.** Choosing the `gpu` or `gui`
+  service is the only thing that turns hardware rendering on; if the toolkit is
+  missing, Compose fails loudly (`could not select device driver "" with
+  capabilities: [[gpu]]`), but a misconfigured vendor list degrades to llvmpipe
+  with only a `libEGL` warning. [`Rendering`](#rendering) says how to check which
+  one you got.
 - **`gz_frame_id` warnings are expected.** The models carry Gazebo's
   `<gz_frame_id>` extension, which plain SDF parsing reports as an unknown
   element; Gazebo itself reads it and stamps the sensor messages' `frame_id` with
