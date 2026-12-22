@@ -25,6 +25,7 @@ test/px4_hitl_gz/
 ├── Dockerfile           # ubuntu:jammy + gz-harmonic (OSRF apt repository)
 ├── entrypoint.sh        # prepares Gazebo's environment, runs `gz sim -r` on the world
 ├── docker-compose.yml   # mounts the resource tree read-only, sets GZ_SIM_RESOURCE_PATH
+├── docker-compose.gui.yml  # GUI overlay: X socket, X cookie, /dev/dri, --gui
 └── fake-autopilot/      # the MAVLink HIL test double (a separate CMake project)
 ```
 
@@ -35,7 +36,9 @@ separately against a bundle install prefix, and it needs the hub, not Gazebo.
 
 - Docker (with the compose plugin) on the machine that runs the demo.
 - Network access while the image is built (the OSRF apt repository).
-- A display only for the GUI mode; the headless mode needs none.
+- A display only for the GUI mode; the headless mode needs none. The GUI overlay
+  additionally needs `DISPLAY` and **`XAUTHORITY` set**: it mounts the file that
+  variable names as the container's X cookie. See [GUI](#gui).
 - An NVIDIA GPU with the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
   for the hardware-rendering default in `docker-compose.yml`. Without one, the
@@ -68,17 +71,68 @@ with `GZ_SIM_RESOURCE_PATH` pointing at the mounted `models/` directory. All fiv
 topics publish, but there is no GUI window: inspect them from a shell in the same
 container (below) or from the host with the same `GZ_PARTITION`.
 
-With a GUI, on a machine that has a display:
+### GUI
+
+The base compose file deliberately has no display wiring, so it runs unattended
+anywhere. The GUI is an overlay on top of it:
 
 ```sh
-docker compose run --rm gazebo --gui      # needs an X server to be reachable
+cd test/px4_hitl_gz
+docker compose -f docker-compose.yml -f docker-compose.gui.yml run --rm gazebo
 ```
 
-The compose service has no display wiring on purpose; run Gazebo on the host
-(`GZ_SIM_RESOURCE_PATH=<repo>/resources/px4_hitl_gz/gazebo-resources/models gz sim -r
-<repo>/resources/px4_hitl_gz/gazebo-resources/worlds/default.sdf`) if passing an X
-socket into the container is not worth it. GUI rendering is a convenience; the
-headless path is the one the follow-up checks use.
+`up` works too (the overlay sets the service command to `--gui`); `run` returns
+to the shell when the window closes.
+
+The overlay needs three things from the host, and all three are environment, not
+configuration:
+
+- **`DISPLAY`** — the overlay refuses to start without it. A GUI with no display
+  fails deep inside Qt instead, with a stack trace that says nothing useful.
+- **`XAUTHORITY` must be set** — it is the path of the session's X cookie, and
+  the overlay mounts that file at `/root/.Xauthority` (the container runs as
+  root, so that is where Xlib looks). A GDM/Xorg session has something like
+  `/run/user/1000/gdm/Xauthority`. Confirm both with:
+  ```sh
+  echo "DISPLAY=$DISPLAY"; echo "XAUTHORITY=$XAUTHORITY"
+  ```
+- A reachable X server — the overlay mounts `/tmp/.X11-unix`.
+
+If the run still prints
+
+```text
+Authorization required, but no authorization protocol specified
+qt.qpa.xcb: could not connect to display :1
+```
+
+then the mounted cookie is not the one that display accepts: `XAUTHORITY` is
+empty, or it points at another session's file. Either point it at the right file
+
+```sh
+XAUTHORITY=/path/to/cookie \
+  docker compose -f docker-compose.yml -f docker-compose.gui.yml run --rm gazebo
+```
+
+or authorize the container's root user on the display and skip the cookie:
+
+```sh
+xhost +SI:localuser:root     # local connections for uid 0 only, once per X session
+docker compose -f docker-compose.yml -f docker-compose.gui.yml up
+xhost -SI:localuser:root     # revoke when done
+```
+
+`xhost +` is deliberately not the recipe here: it opens the display to every
+local user and to remote hosts.
+
+Two overlay details worth knowing: `QT_X11_NO_MITSHM=1` with `shm_size: 1gb`
+keeps Qt off the shared-memory image path, and `/dev/dri` is mounted because Qt
+draws its window through **GLX**, which is Mesa on this image and needs the DRM
+device — independent of the NVIDIA EGL vendor that the headless path pins (see
+[Rendering](#rendering)). Forcing `__GLX_VENDOR_LIBRARY_NAME=nvidia` instead
+fails to create the context on a PRIME/Xorg session.
+
+GUI rendering is a convenience; the headless path is what the follow-up checks
+use, and the GUI adds nothing to the sensor topics.
 
 ### Entrypoint options
 
@@ -235,6 +289,12 @@ toolkit is not installed), remove the `gpus: all` line and the
 `__EGL_VENDOR_LIBRARY_FILENAMES` and `NVIDIA_DRIVER_CAPABILITIES` variables, and
 set `LIBGL_ALWAYS_SOFTWARE: "1"`. Everything except the camera's frame rate is
 unchanged.
+
+All of the above is the **headless** path: `gz sim -s` renders offscreen through
+EGL, which is what the vendor-list line steers. The GUI overlay is a different
+path — Qt draws its window through GLX, which this image serves from Mesa, so
+the GUI needs `/dev/dri` and is unaffected by `__EGL_VENDOR_LIBRARY_FILENAMES`.
+See [GUI](#gui).
 
 ## Cautions
 

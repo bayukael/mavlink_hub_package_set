@@ -1,0 +1,36 @@
+# GUI overlay for the px4_hitl_gz Gazebo demo.
+#
+# The base docker-compose.yml is deliberately display-free so it runs
+# unattended anywhere. This file adds what a GUI needs, and is used on top of
+# it:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gui.yml run --rm gazebo
+#   docker compose -f docker-compose.yml -f docker-compose.gui.yml up
+#
+# See "GUI" in README.md: it needs a reachable X server, $DISPLAY, and the X
+# cookie of the session, whose path is in $XAUTHORITY.
+services:
+  gazebo:
+    environment:
+      DISPLAY: "${DISPLAY:?DISPLAY is not set - the GUI needs an X display}"
+      # The container runs as root, so its Xlib looks for the cookie in
+      # /root/.Xauthority; the volume below puts the host's cookie there.
+      XAUTHORITY: /root/.Xauthority
+      # Qt's xcb plugin otherwise uses the shared-memory image path, which
+      # depends on the container and the X server agreeing on shm.
+      QT_X11_NO_MITSHM: "1"
+    volumes:
+      # The X socket. DISPLAY selects which of /tmp/.X11-unix/X<N> is opened.
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      # The session's MIT-MAGIC-COOKIE. $XAUTHORITY is not set in some bare
+      # TTYs; the fallback keeps Xlib's own default working, and the README
+      # documents `xhost +SI:localuser:root` for when there is no cookie file.
+      - ${XAUTHORITY:-$HOME/.Xauthority}:/root/.Xauthority:ro
+      # Qt draws its window through GLX, which is Mesa on this image, and Mesa
+      # opens /dev/dri. This is separate from the NVIDIA EGL vendor that the
+      # headless path pins: `__EGL_VENDOR_LIBRARY_FILENAMES` does not affect
+      # GLX, and forcing `__GLX_VENDOR_LIBRARY_NAME=nvidia` on a PRIME/Xorg
+      # session fails to create the context instead.
+      - /dev/dri:/dev/dri
+    shm_size: 1gb
+    command: ["--gui"]
