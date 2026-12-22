@@ -365,10 +365,14 @@ An unknown service name is refused with the list of the kit's services.
 
 `--package` (or `PX4_HITL_GZ_PACKAGE`) names the runtime package whose
 `gz-plugins/` is mounted; it defaults to `<repo>/install/package/px4_hitl_gz`,
-the package the [Build](#build) recipe produces. The wrapper refuses to start a
-world when that directory is missing, with the build commands in the message,
-because a missing bind source would otherwise be created empty and root-owned on
-the host.
+the package the [Build](#build) recipe produces. A relative value is read from
+the directory you invoke the script in (the wrapper converts it to an absolute
+path before compose sees it). Give an absolute path when you run
+`docker compose` by hand instead: compose resolves a relative bind source
+against the kit directory. The wrapper refuses to start a
+world when the package's `gz-plugins/` is missing, with the build commands in the
+message, because a missing bind source would otherwise be created empty and
+root-owned on the host.
 
 The default is the GUI + GPU mode, so it needs what that mode needs:
 `DISPLAY`, `XAUTHORITY` and an NVIDIA GPU (see [Requirements](#requirements)). On
@@ -378,9 +382,16 @@ needs a display in any of the four.
 
 Give it a directory that does not exist yet or is empty: an earlier run's files
 are never merged into or overwritten. The copy is the only collection mechanism
-(there is no output mount, volume or compose variable), so nothing is written
-into the repository and the files land owned by you, in one fresh directory per
-run.
+(there is no output mount, volume or compose variable), so the files land owned
+by you, in one fresh directory per run.
+
+The default is `<timestamp>`d under `${TMPDIR:-/tmp}`, so a normal run writes
+nothing into the repository. A **relative** destination is read from the
+directory you invoke the script in, like any other path on the command line: run
+`./run-model-check.sh runs/run-1` from the kit directory and the evidence lands
+in `test/px4_hitl_gz/runs/run-1`. That is allowed on purpose — if you are
+working in a checkout, you asked for it — but such a directory is uncommitted
+working-tree content, not part of the change, so keep it out of commits.
 
 The manual two-step is the same thing without the wrapper:
 

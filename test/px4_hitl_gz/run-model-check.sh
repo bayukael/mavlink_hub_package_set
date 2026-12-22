@@ -52,10 +52,15 @@ command, one run directory.
                            install prefix at run time. Default:
                            <repo>/install/package/px4_hitl_gz, the package a
                            repo-root `-DCMAKE_INSTALL_PREFIX=install` build
-                           produces (also read from PX4_HITL_GZ_PACKAGE).
+                           produces (also read from PX4_HITL_GZ_PACKAGE). A
+                           relative <dir> is read from the directory the script
+                           is invoked in.
   <host-output-directory>  where the evidence is copied to. It must not exist or
-                           be empty; it is never written into the repository by
-                           default. Default: ${TMPDIR:-/tmp}/px4-hitl-gz-check-<timestamp>
+                           be empty. Default:
+                           ${TMPDIR:-/tmp}/px4-hitl-gz-check-<timestamp>, which
+                           is outside the repository; a relative directory is
+                           read from the directory the script is invoked in, so
+                           one given from inside the checkout lands there.
   --help                   print this message.
 
 The check itself is /usr/local/bin/px4-hitl-gz-check-model in the container, so
@@ -109,7 +114,11 @@ done
 [ -n "$service" ] || usage_error "--service needs a service name (one of the four modes in docker-compose.yml)"
 
 # docker compose reads the file from the current directory, so run from the kit
-# directory wherever the caller invoked the script.
+# directory wherever the caller invoked the script. A path the caller gives
+# (`<host-output-directory>`, `--package`, `PX4_HITL_GZ_PACKAGE`) is meant relative
+# to where they ran this script, not to the kit, so remember that directory before
+# moving.
+invocation_dir=$(CDPATH='' cd -- . && pwd)
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 
 command -v docker > /dev/null 2>&1 || die "docker is not on PATH"
@@ -129,6 +138,11 @@ printf '%s\n' "$available_services" | grep -qx "$service" \
 # then report the missing converted output rather than the real cause. The
 # default is the same directory as the compose anchor's default, resolved here so
 # the existence check and compose cannot disagree.
+case $package_dir in
+  "") ;;
+  /*) ;;
+  *) package_dir="$invocation_dir/$package_dir" ;;
+esac
 [ -n "$package_dir" ] || package_dir="$(pwd)/../../install/package/px4_hitl_gz"
 [ -d "$package_dir/gz-plugins" ] \
   || die "no $package_dir/gz-plugins: build the runtime package first from the repository root (cmake -S . -B build-px4-hitl-gz -DBUNDLE=px4_hitl_gz -DCMAKE_INSTALL_PREFIX=install, then cmake --build build-px4-hitl-gz -j and cmake --install build-px4-hitl-gz), or point --package / PX4_HITL_GZ_PACKAGE at another package"
@@ -141,7 +155,15 @@ printf 'using the runtime package %s for the actuator converter\n' "$package_dir
 
 # --- output directory --------------------------------------------------------
 # A fresh directory per run is the point: two runs never share evidence, and a
-# half-written run from earlier can never be read as this run's.
+# half-written run from earlier can never be read as this run's. The default is
+# absolute and outside the repository; a relative destination is read from the
+# directory the script was invoked in, like any other path on the command line,
+# so a caller working inside the checkout can put evidence there if they mean to.
+case $out_dir in
+  "") ;;
+  /*) ;;
+  *) out_dir="$invocation_dir/$out_dir" ;;
+esac
 [ -n "$out_dir" ] || out_dir="${TMPDIR:-/tmp}/px4-hitl-gz-check-$(date +%Y%m%d-%H%M%S)"
 if [ -e "$out_dir" ] && [ ! -d "$out_dir" ]; then
   die "the output destination is not a directory: $out_dir"
