@@ -1,8 +1,8 @@
 #!/bin/sh
 #
-# Run the px4_hitl_gz model check end to end on the host: start the headless kit
-# service, run the check beside Gazebo, copy the check's evidence out, and stop
-# what this script started.
+# Run the px4_hitl_gz model check end to end on the host: start a kit service,
+# run the check beside Gazebo, copy the check's evidence out, and stop what this
+# script started.
 #
 # The container-side check (check-model.sh, mounted as
 # /usr/local/bin/px4-hitl-gz-check-model) only attaches to a running world; this
@@ -17,21 +17,30 @@
 # the files owned by the caller in a fresh per-run directory, and keeps
 # docker-compose.yml describing only the simulation.
 #
-# Usage: run-model-check.sh [--help] [<host-output-directory>]
+# Usage: run-model-check.sh [--service <name>] [--help] [<host-output-directory>]
 
 set -eu
 
-service=gazebo-headless-no-gpu
+# The kit's every-day mode, so the wrapper runs the demo the way the README's
+# first row runs it. A machine without a display or an NVIDIA GPU has to name its
+# mode instead: --service gazebo-headless-no-gpu.
+service=gazebo
 container_out=/tmp/px4-hitl-gz-check
 
 usage() {
   cat <<'EOF'
-Usage: run-model-check.sh [--help] [<host-output-directory>]
+Usage: run-model-check.sh [--service <name>] [--help] [<host-output-directory>]
 
-Starts `gazebo-headless-no-gpu`, runs the model check in it, copies the check's
-evidence to the host, and stops the service again (only if this script started
-it). One command, one run directory.
+Starts a kit service, runs the model check in it, copies the check's evidence to
+the host, and stops the service again (only if this script started it). One
+command, one run directory.
 
+  --service <name>         which of the kit's four services to run the check in:
+                           gazebo, gazebo-headless, gazebo-gui-no-gpu or
+                           gazebo-headless-no-gpu. Default: gazebo (GUI + GPU,
+                           the mode a bare `docker compose up` starts); pass
+                           gazebo-headless-no-gpu on a machine without a display
+                           or an NVIDIA GPU.
   <host-output-directory>  where the evidence is copied to. It must not exist or
                            be empty; it is never written into the repository by
                            default. Default: ${TMPDIR:-/tmp}/px4-hitl-gz-check-<timestamp>
@@ -39,8 +48,8 @@ it). One command, one run directory.
 
 The check itself is /usr/local/bin/px4-hitl-gz-check-model in the container, so
 the manual two-step is:
-  docker compose up -d gazebo-headless-no-gpu
-  docker compose exec gazebo-headless-no-gpu /usr/local/bin/px4-hitl-gz-check-model
+  docker compose up -d <service>
+  docker compose exec <service> /usr/local/bin/px4-hitl-gz-check-model
 
 Exit status: the check's (0 when it produced its evidence, non-zero on a
 mechanical failure), or non-zero when the copy of the evidence failed.
@@ -52,26 +61,47 @@ die() {
   exit 1
 }
 
+# A bad argument is the caller's mistake, not a mechanical failure of the run, so
+# it gets its own status - the same split the container-side check uses.
+usage_error() {
+  printf '%s: %s\n' "$0" "$*" >&2
+  printf "Try '%s --help'.\n" "$0" >&2
+  exit 2
+}
+
 out_dir=
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
-    -*)
-      printf '%s: unexpected option: %s\n' "$0" "$1" >&2
-      printf "Try '%s --help'.\n" "$0" >&2
-      exit 2 ;;
+    --service)
+      [ $# -ge 2 ] || usage_error "--service needs a service name (one of the four modes in docker-compose.yml)"
+      service=$2
+      shift 2 ;;
+    --service=*)
+      service=${1#--service=}
+      shift ;;
+    -*) usage_error "unexpected option: $1" ;;
     *)
-      [ -z "$out_dir" ] || die "only one output directory may be given"
+      [ -z "$out_dir" ] || usage_error "only one output directory may be given"
       out_dir=$1
       shift ;;
   esac
 done
+[ -n "$service" ] || usage_error "--service needs a service name (one of the four modes in docker-compose.yml)"
 
 # docker compose reads the file from the current directory, so run from the kit
 # directory wherever the caller invoked the script.
 cd "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 
 command -v docker > /dev/null 2>&1 || die "docker is not on PATH"
+
+# The service is checked against the compose file rather than against a copy of
+# the four names, so the list in the message cannot drift from the kit. It is
+# sorted because compose's own order is not stable.
+available_services=$(docker compose --profile '*' config --services 2>/dev/null) \
+  || die "cannot read the services from docker-compose.yml: $(pwd)"
+printf '%s\n' "$available_services" | grep -qx "$service" \
+  || usage_error "unknown service: $service (the kit's services are: $(printf '%s\n' "$available_services" | sort | paste -sd ' '))"
 
 # --- output directory --------------------------------------------------------
 # A fresh directory per run is the point: two runs never share evidence, and a
@@ -91,7 +121,11 @@ out_dir=$(CDPATH='' cd -- "$out_dir" && pwd)
 # --- is the service ours to stop? --------------------------------------------
 # Stopping a service someone else started would kill a world they are using, so
 # the script only stops what it started itself.
-if docker compose ps --status running --services 2>/dev/null | grep -qx "$service"; then
+service_is_running() {
+  docker compose ps --status running --services 2>/dev/null | grep -qx "$service"
+}
+
+if service_is_running; then
   started_here=0
   printf 'using the already running %s service (it will be left alone)\n' "$service"
 else
@@ -103,10 +137,10 @@ cleanup() {
   trap - EXIT INT TERM
   if [ "$started_here" = 1 ]; then
     printf 'stopping %s\n' "$service"
-    # The service is named because it lives behind a compose profile: a bare
-    # `docker compose down` only knows the services of the enabled profiles and
-    # would leave this one running. R-03: Gazebo may exit uncleanly here. That
-    # belongs to teardown, not to the run under test, so its status is
+    # The service is named because three of the four modes live behind a compose
+    # profile: a bare `docker compose down` only knows the enabled profiles'
+    # services and would leave them running. R-03: Gazebo may exit uncleanly
+    # here. That belongs to teardown, not to the run under test, so its status is
     # deliberately not inspected.
     docker compose down "$service" > /dev/null 2>&1 \
       || printf 'warning: docker compose down %s failed\n' "$service" >&2
@@ -116,19 +150,28 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # --- start the world ---------------------------------------------------------
+# What a service needs beyond Docker, for the message a refused start produces.
+mode_hint='a GUI mode needs DISPLAY and XAUTHORITY, a GPU mode an NVIDIA GPU; see README.md'
+
 if [ "$started_here" = 1 ]; then
   printf 'starting %s\n' "$service"
   docker compose up -d "$service"
   # The check polls for its topics itself, so this only waits for the container
-  # to be up at all; a container that dies immediately (a missing mount, for
-  # example) has to fail here with its own log rather than as a topic timeout.
+  # to be up at all; a container that dies immediately has to fail here with its
+  # own log rather than as a topic timeout.
   waited=0
-  until docker compose ps --status running --services 2>/dev/null | grep -qx "$service"; do
+  until service_is_running; do
     waited=$((waited + 1))
     [ "$waited" -lt 15 ] \
-      || die "$service did not stay running; see: docker compose logs $service"
+      || die "$service did not stay running; see: docker compose logs $service ($mode_hint)"
     sleep 1
   done
+  # A container whose entrypoint refuses to start (a GUI mode with no DISPLAY,
+  # for example) can be listed as running for a moment before it exits, so give
+  # it a beat and confirm it survived before the check is exec'd into it.
+  sleep 1
+  service_is_running \
+    || die "$service exited right after start; see: docker compose logs $service ($mode_hint)"
 fi
 
 # --- run the check -----------------------------------------------------------

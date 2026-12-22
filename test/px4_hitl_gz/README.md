@@ -272,25 +272,37 @@ One command does the whole procedure from the host:
 
 ```sh
 cd test/px4_hitl_gz
-./run-model-check.sh                     # evidence in ${TMPDIR:-/tmp}/px4-hitl-gz-check-<timestamp>
-./run-model-check.sh /path/to/run/dir    # or in a directory of your own
+./run-model-check.sh                                   # the default: `gazebo` (GUI + GPU)
+./run-model-check.sh --service gazebo-headless-no-gpu  # or another of the four modes
+./run-model-check.sh /path/to/run/dir                  # or a directory of your own
 ```
 
-It starts `gazebo-headless-no-gpu`, runs the check with `docker compose exec`,
-copies the check's output directory out with `docker compose cp`, and stops the
-service again — but only if it started it, so a world you started yourself is
-left alone. Give it a directory that does not exist yet or is empty: an earlier
-run's files are never merged into or overwritten. The copy is the only
-collection mechanism (there is no output mount, volume or compose variable), so
-nothing is written into the repository and the files land owned by you, in one
-fresh directory per run.
+It starts the chosen service — `gazebo`, the kit's default mode, unless
+`--service` names another of the four (`gazebo-headless`, `gazebo-gui-no-gpu`,
+`gazebo-headless-no-gpu`) — runs the check with `docker compose exec`, copies the
+check's output directory out with `docker compose cp`, and stops the service
+again, but only if it started it, so a world you started yourself is left alone.
+An unknown service name is refused with the list of the kit's services.
+
+The default is the GUI + GPU mode, so it needs what that mode needs:
+`DISPLAY`, `XAUTHORITY` and an NVIDIA GPU (see [Requirements](#requirements)). On
+a machine without them, name the zero-dependency mode:
+`./run-model-check.sh --service gazebo-headless-no-gpu`. The check itself never
+needs a display in any of the four.
+
+Give it a directory that does not exist yet or is empty: an earlier run's files
+are never merged into or overwritten. The copy is the only collection mechanism
+(there is no output mount, volume or compose variable), so nothing is written
+into the repository and the files land owned by you, in one fresh directory per
+run.
 
 The manual two-step is the same thing without the wrapper:
 
 ```sh
-docker compose up -d gazebo-headless-no-gpu
-docker compose exec gazebo-headless-no-gpu /usr/local/bin/px4-hitl-gz-check-model
-docker compose down gazebo-headless-no-gpu
+SVC=gazebo-headless-no-gpu   # any of the four modes
+docker compose up -d "$SVC"
+docker compose exec "$SVC" /usr/local/bin/px4-hitl-gz-check-model
+docker compose down "$SVC"
 ```
 
 `check-model.sh` is mounted read-only at `/usr/local/bin/px4-hitl-gz-check-model`
