@@ -4,11 +4,15 @@
 # world on their own, before mavlink_hub is involved.
 #
 # The check attaches to a world that is already running in this container (the
-# mounted entrypoint starts it), commands the model's own actuator inputs so the
+# mounted entrypoint starts it), commands the model's actuator inputs so the
 # rotors turn and the gimbal joints move, and captures each HIL topic's publish
-# rate into its own file. It starts nothing, stops nothing, and asserts no
-# verdict: the rates and the motion are printed and written out for a human to
-# judge against the O-01 and O-02 observations of the test path.
+# rate into its own file. Both ways into the model are exercised, one at a time:
+# the direct path (gz.msgs.Actuators on command/motor_speed plus gz.msgs.Double on
+# servo_<i>) and the converted path (gz.msgs.Double_V on command/raw_actuators,
+# which the model's gz_double_v_bridge turns into those same two commands). It
+# starts nothing, stops nothing, and asserts no verdict: the rates and the two
+# motion reports are printed and written out for a human to judge against the
+# O-01 and O-02 observations of the test path.
 #
 # The identity is fixed on purpose: one world (`default`), one vehicle
 # (`x500_gimbal`), one output directory. The kit ships one demo, and a knob
@@ -27,6 +31,9 @@ world=default
 sensors="/world/$world/model/$vehicle/link/base_link/sensor"
 pose_info="/world/$world/pose/info"
 motor_topic="/$vehicle/command/motor_speed"
+# The agent's output and the converter's input: the model SDF maps
+# command/raw_actuators to command/motor_speed plus servo_<i>.
+raw_topic="/$vehicle/command/raw_actuators"
 
 # The four sensors' 250 Hz is the SDF `update_rate` in
 # models/x500_base/model.sdf: it is the single source of truth for the expected
@@ -50,14 +57,22 @@ no_world_polls=10
 motor_command=100
 # 0.4 rad is plainly visible travel on all three gimbal joints.
 gimbal_command=0.4
+# The converted path's input is a normalised motor value, as PX4 sends it: the
+# model's scale 1000 and offset 0 make 0.1 the direct path's 100 on the rotors,
+# so the two motion reports are comparable and the model still does not lift.
+# The joints get the same scaled value through pos_cmd_map (0.1 -> 100, which the
+# stock JointPositionController clamps to its own 0.3 limit, exactly as it clamps
+# the direct path's 0.4).
+converted_command=0.1
 
 usage() {
   cat <<'EOF'
 Usage: px4-hitl-gz-check-model [--help]
 
 Checks the demo model of a world that is already running in this container:
-commands the four rotors and the three gimbal joints, captures the pose before
-and after, and captures each of the five HIL topics' publish rate.
+commands the four rotors and the three gimbal joints through both actuator
+paths, captures the pose around each of them, and captures each of the five HIL
+topics' publish rate.
 
   --help  print this message.
 
@@ -65,17 +80,29 @@ The check attaches to the running world; it does not start or stop Gazebo. Run
 it from the host through `run-model-check.sh`, or by hand with `docker compose
 up -d gazebo-headless-no-gpu` and `docker compose exec ...`.
 
+Two paths into the model, one at a time, because both write
+/x500_gimbal/command/motor_speed (the direct path's input and the converter's
+output):
+  direct     gz.msgs.Actuators 100 on command/motor_speed and gz.msgs.Double 0.4
+             on /model/x500_gimbal/servo_{0,1,2};
+  converted  gz.msgs.Double_V 0.1 on all four channels of
+             command/raw_actuators, which the model's gz_double_v_bridge converts
+             to Actuators 100 and to the servo values - so the rotors turn and
+             the joints travel through that path as well. The converter ships in
+             a built runtime package's gz-plugins/, so that package has to be
+             built before this path can work.
+
 Everything is fixed: world `default`, vehicle `x500_gimbal`, and the output
-directory /tmp/px4-hitl-gz-check (recreated on every run). The rotors are
-commanded at 100 and the gimbal joints at 0.4, so the rotors turn and the model
-stays on the ground. Each sensor rate is compared with the SDF `update_rate`
-(250 Hz) within +/-20%; the pose topic has no `update_rate` and is only
-recorded.
+directory /tmp/px4-hitl-gz-check (recreated on every run). 100 spins the rotors
+without lifting the model; 0.4 travels the gimbal joints. Each sensor rate is
+compared with the SDF `update_rate` (250 Hz) within +/-20%; the pose topic has
+no `update_rate` and is only recorded.
 
 Exit status: 0 when the run produced its evidence, even if a rate is outside
 tolerance; non-zero for a mechanical failure (no running world, a required
-topic or link that never appears, a rejected publish, an unwritable output
-directory, a bad argument). Pass or fail is the reader's call, not the check's.
+topic or link that never appears, a rejected publish, no Actuators on
+command/motor_speed after the Double_V publish, an unwritable output directory,
+a bad argument). Pass or fail is the reader's call, not the check's.
 EOF
 }
 
@@ -152,6 +179,15 @@ missing_topics() {
   ' "$out_dir/topics.txt"
 }
 
+# Count the subscribers listed by `gz topic -i`.
+subscriber_count() {
+  awk '
+    /^Subscribers/ { listed = 1; next }
+    listed && /^  / { count++ }
+    END { print count + 0 }
+  ' "$1"
+}
+
 capture_pose() {
   # One sample is enough: the check compares two instants, not a trajectory.
   timeout 10 gz topic -e -n 1 -t "$pose_info" > "$1" 2>/dev/null || true
@@ -166,7 +202,9 @@ publish() {
 
 # Return the model to rest. "Before" has to mean "at rest", and a second run
 # against a world that is still up must read the same way as the first: the
-# rotors keep spinning with the last command and the gimbal holds its target.
+# rotors keep spinning with the last command and the gimbal holds its target. The
+# same reset separates the two actuator paths, so each "before" pose is the same
+# model state.
 rest_model() {
   publish "$motor_topic" gz.msgs.Actuators \
     "velocity: 0 velocity: 0 velocity: 0 velocity: 0"
@@ -175,39 +213,85 @@ rest_model() {
   done
 }
 
-# Drive the model through its direct actuator inputs. A second path - the
-# converted Double_V path of the next step in the test path - belongs here as
-# another function feeding the same report_motion, not as a second script.
+# Drive the model through its direct actuator inputs: the rotors' Actuators topic
+# and the joints' servo_<i> topics. The converted Double_V path is the function
+# below; both feed the same report_motion, so each path gets its own section.
 command_model() {
   # `gz topic -e -n 1` only sees messages published after it subscribes, so the
   # echo has to be listening before the command goes out; otherwise the evidence
   # on the actuator topic would be a race.
-  timeout 15 gz topic -e -n 1 -t "$motor_topic" > "$out_dir/motor-speed-echo.txt" 2>/dev/null &
+  timeout 15 gz topic -e -n 1 -t "$motor_topic" > "$out_dir/motor-speed-echo-direct.txt" 2>/dev/null &
   echo_pid=$!
   sleep 1
   publish "$motor_topic" gz.msgs.Actuators \
     "velocity: $motor_command velocity: $motor_command velocity: $motor_command velocity: $motor_command"
   wait "$echo_pid" || true
-  [ -s "$out_dir/motor-speed-echo.txt" ] \
+  [ -s "$out_dir/motor-speed-echo-direct.txt" ] \
     || die "no actuator message was observed on $motor_topic after publishing"
-  say "actuator command seen on $motor_topic: $(tr -s ' \n' ' ' < "$out_dir/motor-speed-echo.txt")"
+  say "actuator command seen on $motor_topic: $(tr -s ' \n' ' ' < "$out_dir/motor-speed-echo-direct.txt")"
 
-  # The gimbal joints take the positional contract the converter will drive in
-  # the next step, so a value well inside the joint limits is what makes the
-  # travel visible.
+  # The gimbal joints take the positional contract the converter drives too, so a
+  # value well inside the joint limits is what makes the travel visible.
   for servo in 0 1 2; do
     publish "/model/$vehicle/servo_$servo" gz.msgs.Double "data: $gimbal_command"
   done
 }
 
-# Print, link by link, what the two pose samples say moved. This is the headless
-# view of the response: the links come from the same pose topic the agent reads,
-# so no display is needed. The command value matters: 100 spins the rotors and
-# must not be expected to take off, so an unchanged altitude is correct and is
-# reported as such.
+# Drive the model through the converter, the way the gz_agent will: publish
+# gz.msgs.Double_V on the raw actuator topic and catch what the model's converter
+# forwards. The motor topic is echoed because it is the only observable the
+# conversion produces; the servo topics are echoed too, since a positional map
+# applied wrongly would still move joints, just the wrong ones.
+command_model_converted() {
+  # The converter is this topic's only subscriber, so the count is the part of
+  # "the plugin loaded" that the output alone cannot show.
+  timeout 10 gz topic -i -t "$raw_topic" > "$out_dir/raw-actuators-info.txt" 2>/dev/null || true
+  say "converter subscription: $(subscriber_count "$out_dir/raw-actuators-info.txt") subscriber(s) on $raw_topic (gz.msgs.Double_V)"
+
+  timeout 15 gz topic -e -n 1 -t "$motor_topic" > "$out_dir/motor-speed-echo-converted.txt" 2>/dev/null &
+  motor_echo_pid=$!
+  servo_echo_pids=
+  for servo in 0 1 2; do
+    timeout 15 gz topic -e -n 1 -t "/model/$vehicle/servo_$servo" \
+      > "$out_dir/servo_${servo}-echo-converted.txt" 2>/dev/null &
+    servo_echo_pids="$servo_echo_pids $!"
+  done
+  sleep 1
+  publish "$raw_topic" gz.msgs.Double_V \
+    "data: $converted_command data: $converted_command data: $converted_command data: $converted_command"
+  wait "$motor_echo_pid" || true
+  # shellcheck disable=SC2086
+  for pid in $servo_echo_pids; do wait "$pid" || true; done
+
+  # A Double_V that produces no Actuators means the converter is not there: the
+  # plugin did not load, or it is not subscribed to this topic. That is a
+  # mechanical fault of the fixture, not an observation to report, because the
+  # path this task exists to prove has not been exercised at all.
+  [ -s "$out_dir/motor-speed-echo-converted.txt" ] \
+    || die "no Actuators on $motor_topic after publishing Double_V on $raw_topic: the converter did not consume the raw actuator command (is a built runtime package mounted at /gazebo-plugins, and did the model's gz_double_v_bridge plugin load?)"
+  say "converted command: gz.msgs.Double_V $converted_command on all four channels of $raw_topic"
+  say "converted output:  $(tr -s ' \n' ' ' < "$out_dir/motor-speed-echo-converted.txt") on $motor_topic"
+  for servo in 0 1 2; do
+    if [ -s "$out_dir/servo_${servo}-echo-converted.txt" ]; then
+      say "converted joint:   servo_$servo = $(tr -s ' \n' ' ' < "$out_dir/servo_${servo}-echo-converted.txt")"
+    else
+      # The Actuators output above proves the converter ran; a missing servo
+      # message is recorded rather than fatal, because only the Actuators output
+      # is this task's mechanical criterion.
+      say "converted joint:   servo_$servo produced no gz.msgs.Double"
+    fi
+  done
+}
+
+# Print, link by link, what the two pose samples of one path say moved. This is
+# the headless view of the response: the links come from the same pose topic the
+# agent reads, so no display is needed. The command value matters: 100 spins the
+# rotors and must not be expected to take off, so an unchanged altitude is correct
+# and is reported as such. Each path calls this with its own before/after pair, so
+# the evidence has one motion section per path instead of one merged report.
 report_motion() {
   say ""
-  say "motion, before -> after (orientation as x, y, z, w):"
+  say "motion, $3, before -> after (orientation as x, y, z, w):"
   for link in rotor_0 rotor_1 rotor_2 rotor_3 \
               cgo3_vertical_arm_link cgo3_horizontal_arm_link camera_link; do
     [ -n "$(pose_block "$1" "$link")" ] \
@@ -292,27 +376,37 @@ say "topics found: the five HIL topics and the motor command topic"
 # O-02 is about the topic and its consumers as much as about the values, so the
 # subscriber count is evidence too.
 timeout 10 gz topic -i -t "$motor_topic" > "$out_dir/motor-speed-info.txt" 2>/dev/null || true
-subscribers=$(awk '
-  /^Subscribers/ { listed = 1; next }
-  listed && /^  / { count++ }
-  END { print count + 0 }
-' "$out_dir/motor-speed-info.txt")
+subscribers=$(subscriber_count "$out_dir/motor-speed-info.txt")
 say "$motor_topic: $subscribers subscribers (gz.msgs.Actuators)"
 
-# --- settle, capture at rest, command, capture again -------------------------
+# --- settle, then each path in turn ------------------------------------------
 say ""
 say "settling for ${settle_seconds}s before measuring (start-up transient)"
 sleep "$settle_seconds"
 
+# The two paths share command/motor_speed: it is the direct path's input and the
+# converter's output. Driving them one at a time - with the model returned to
+# rest in between - is what makes a message on that topic attributable to one
+# path, and what makes the two motion reports comparable.
+say ""
+say "direct path: Actuators $motor_command on $motor_topic, Double $gimbal_command on /model/$vehicle/servo_0..2"
 rest_model
 sleep "$observe_seconds"
-capture_pose "$out_dir/pose-before.txt"
-
+capture_pose "$out_dir/pose-before-direct.txt"
 command_model
 sleep "$observe_seconds"
-capture_pose "$out_dir/pose-after.txt"
+capture_pose "$out_dir/pose-after-direct.txt"
+report_motion "$out_dir/pose-before-direct.txt" "$out_dir/pose-after-direct.txt" "direct path"
 
-report_motion "$out_dir/pose-before.txt" "$out_dir/pose-after.txt"
+say ""
+say "converted path: Double_V $converted_command on $raw_topic through gz_double_v_bridge"
+rest_model
+sleep "$observe_seconds"
+capture_pose "$out_dir/pose-before-converted.txt"
+command_model_converted
+sleep "$observe_seconds"
+capture_pose "$out_dir/pose-after-converted.txt"
+report_motion "$out_dir/pose-before-converted.txt" "$out_dir/pose-after-converted.txt" "converted path"
 
 # --- rates -------------------------------------------------------------------
 say ""
@@ -344,7 +438,8 @@ while read -r name topic expected capture; do
 done < "$out_dir/topics.txt"
 
 say ""
-say "the files under $out_dir are the fixture evidence: five rate files, the"
-say "pose before and after, the actuator echo and this summary. Read them; the"
-say "check reports, it does not pass or fail the observations."
+say "the files under $out_dir are the fixture evidence: five rate files, one"
+say "motion section and one pose pair per actuator path, the actuator and joint"
+say "echoes and this summary. Read them; the check reports, it does not pass or"
+say "fail the observations."
 exit 0

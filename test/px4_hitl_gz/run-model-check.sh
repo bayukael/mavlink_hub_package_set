@@ -17,7 +17,7 @@
 # the files owned by the caller in a fresh per-run directory, and keeps
 # docker-compose.yml describing only the simulation.
 #
-# Usage: run-model-check.sh [--service <name>] [--help] [<host-output-directory>]
+# Usage: run-model-check.sh [--service <name>] [--package <dir>] [--help] [<host-output-directory>]
 
 set -eu
 
@@ -25,11 +25,15 @@ set -eu
 # first row runs it. A machine without a display or an NVIDIA GPU has to name its
 # mode instead: --service gazebo-headless-no-gpu.
 service=gazebo
+# Empty means "the kit's default": the package a repo-root
+# `-DCMAKE_INSTALL_PREFIX=install` build produces. The directory is resolved
+# below, because the default is relative to the kit.
+package_dir=${PX4_HITL_GZ_PACKAGE:-}
 container_out=/tmp/px4-hitl-gz-check
 
 usage() {
   cat <<'EOF'
-Usage: run-model-check.sh [--service <name>] [--help] [<host-output-directory>]
+Usage: run-model-check.sh [--service <name>] [--package <dir>] [--help] [<host-output-directory>]
 
 Starts a kit service, runs the model check in it, copies the check's evidence to
 the host, and stops the service again (only if this script started it). One
@@ -41,6 +45,14 @@ command, one run directory.
                            the mode a bare `docker compose up` starts); pass
                            gazebo-headless-no-gpu on a machine without a display
                            or an NVIDIA GPU.
+  --package <dir>          the px4_hitl_gz runtime package whose gz-plugins/ holds
+                           the actuator converter. It must already be built: the
+                           kit mounts <dir>/gz-plugins at /gazebo-plugins, so the
+                           model's converter loads without a build tree or an
+                           install prefix at run time. Default:
+                           <repo>/install/package/px4_hitl_gz, the package a
+                           repo-root `-DCMAKE_INSTALL_PREFIX=install` build
+                           produces (also read from PX4_HITL_GZ_PACKAGE).
   <host-output-directory>  where the evidence is copied to. It must not exist or
                            be empty; it is never written into the repository by
                            default. Default: ${TMPDIR:-/tmp}/px4-hitl-gz-check-<timestamp>
@@ -80,6 +92,13 @@ while [ $# -gt 0 ]; do
     --service=*)
       service=${1#--service=}
       shift ;;
+    --package)
+      [ $# -ge 2 ] || usage_error "--package needs the px4_hitl_gz runtime package directory"
+      package_dir=$2
+      shift 2 ;;
+    --package=*)
+      package_dir=${1#--package=}
+      shift ;;
     -*) usage_error "unexpected option: $1" ;;
     *)
       [ -z "$out_dir" ] || usage_error "only one output directory may be given"
@@ -102,6 +121,23 @@ available_services=$(docker compose --profile '*' config --services 2>/dev/null)
   || die "cannot read the services from docker-compose.yml: $(pwd)"
 printf '%s\n' "$available_services" | grep -qx "$service" \
   || usage_error "unknown service: $service (the kit's services are: $(printf '%s\n' "$available_services" | sort | paste -sd ' '))"
+
+# --- the converter's package -------------------------------------------------
+# The kit mounts the package's gz-plugins/ instead of shipping the converter in
+# the image, so the package must exist before the world starts: a missing bind
+# source would be created empty and root-owned on the host, and the check would
+# then report the missing converted output rather than the real cause. The
+# default is the same directory as the compose anchor's default, resolved here so
+# the existence check and compose cannot disagree.
+[ -n "$package_dir" ] || package_dir="$(pwd)/../../install/package/px4_hitl_gz"
+[ -d "$package_dir/gz-plugins" ] \
+  || die "no $package_dir/gz-plugins: build the runtime package first from the repository root (cmake -S . -B build-px4-hitl-gz -DBUNDLE=px4_hitl_gz -DCMAKE_INSTALL_PREFIX=install, then cmake --build build-px4-hitl-gz -j and cmake --install build-px4-hitl-gz), or point --package / PX4_HITL_GZ_PACKAGE at another package"
+package_dir=$(CDPATH='' cd -- "$package_dir" && pwd)
+# compose takes the mount source from this variable, so the run uses exactly the
+# directory whose gz-plugins/ was just checked.
+PX4_HITL_GZ_PACKAGE=$package_dir
+export PX4_HITL_GZ_PACKAGE
+printf 'using the runtime package %s for the actuator converter\n' "$package_dir"
 
 # --- output directory --------------------------------------------------------
 # A fresh directory per run is the point: two runs never share evidence, and a

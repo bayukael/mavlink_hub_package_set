@@ -10,6 +10,13 @@
 # the demo world run) and an override would only imply it can run something
 # else.
 #
+# The actuator converter is fixed the same way: the model names
+# libpendarlab-gz_double_v_bridge.so, a built runtime package's gz-plugins/ is
+# mounted at /gazebo-plugins, and GZ_SIM_SYSTEM_PLUGIN_PATH names that one
+# directory. The library is not in the image, so a package has to be built
+# before the converter can load; without the mount the world still runs and only
+# the converter is missing.
+#
 # It only prepares Gazebo's environment and starts the server; it asserts
 # nothing. A caller that wants to inspect the running simulation (the model
 # check of the next task, for example) runs `gz topic`/`gz model` against the
@@ -21,11 +28,18 @@ set -eu
 
 resources=/gazebo-resources
 world_file="$resources/worlds/default.sdf"
+plugins=/gazebo-plugins
 
 # Gazebo resolves `model://<name>` against the listed directory itself, so this
 # names the models directory, not the resource root.
 GZ_SIM_RESOURCE_PATH="$resources/models"
 export GZ_SIM_RESOURCE_PATH
+
+# Gazebo's system-plugin loader reads this variable. It names exactly one
+# directory, the mount target of the built package's gz-plugins/, and never a
+# build tree or an install prefix.
+GZ_SIM_SYSTEM_PLUGIN_PATH="$plugins"
+export GZ_SIM_SYSTEM_PLUGIN_PATH
 
 usage() {
   cat <<'EOF'
@@ -43,7 +57,9 @@ Environment:
                      bounded run.
 
 The world is fixed to /gazebo-resources/worlds/default.sdf, with
-GZ_SIM_RESOURCE_PATH=/gazebo-resources/models.
+GZ_SIM_RESOURCE_PATH=/gazebo-resources/models. The actuator converter comes from
+a built runtime package's gz-plugins/, mounted at /gazebo-plugins and named by
+GZ_SIM_SYSTEM_PLUGIN_PATH; see README.md.
 EOF
 }
 
@@ -63,6 +79,15 @@ done
 if [ ! -f "$world_file" ]; then
   printf '%s: world file not found: %s\n' "$0" "$world_file" >&2
   exit 1
+fi
+
+# The converter arrives by mount, not in the image, so an empty mount is the
+# ordinary "no runtime package built yet" case. It is a warning, not a refusal:
+# the rest of the fixture is the resource tree's, and the model check reports the
+# missing converted output itself.
+if [ ! -f "$plugins/libpendarlab-gz_double_v_bridge.so" ]; then
+  printf '%s: warning: %s has no libpendarlab-gz_double_v_bridge.so; the model converter will not load (mount a built runtime package gz-plugins/ there)\n' \
+    "$0" "$plugins" >&2
 fi
 
 if [ "$mode" = "headless" ]; then
