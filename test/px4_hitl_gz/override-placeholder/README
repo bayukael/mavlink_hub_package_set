@@ -1,0 +1,9 @@
+This directory exists only because compose has no conditional mounts.
+
+docker-compose.yml mounts it read-only at /px4_hitl_gz-override when
+PX4_HITL_GZ_PACKAGE is unset, because the mount itself is always present and
+only its source can move. Nothing reads it: the entrypoint runs the baked
+package at /px4_hitl_gz unless PX4_HITL_GZ_PACKAGE is set.
+
+It is a tracked file rather than an empty directory because git does not carry
+empty directories.
