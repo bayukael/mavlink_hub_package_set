@@ -189,8 +189,9 @@ same shell. A compose version that sizes and forwards the terminal makes plain
 `up` work again; until then the starter is the reliable way to read the TUI.
 
 `PX4_HITL_GZ_TEST_MODE` is validated by the entrypoint before anything is created
-or started. Unset or unknown, it prints the two valid values, starts no Gazebo
-and exits non-zero:
+or started. `start-test.sh` defaults it to `agent`, but a direct `docker compose`
+invocation must set it; unset or unknown, the entrypoint prints the two valid
+values, starts no Gazebo and exits non-zero:
 
 ```text
 px4-hitl-gz-entrypoint: PX4_HITL_GZ_TEST_MODE is unset; it must be one of: bridge agent
