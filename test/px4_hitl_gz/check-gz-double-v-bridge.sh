@@ -1,28 +1,30 @@
 #!/bin/sh
 #
-# Fixture check for the px4_hitl_gz demo model: proves the shipped model and its
-# world on their own, before mavlink_hub is involved.
+# bridge mode of the px4_hitl_gz test setup: observes the demo model and its
+# actuator converter on their own, before mavlink_hub is involved.
 #
-# The check attaches to a world that is already running in this container (the
-# mounted entrypoint starts it), commands the model's actuator inputs so the
-# rotors turn and the gimbal joints move, and captures each HIL topic's publish
-# rate into its own file. Both ways into the model are exercised, one at a time:
-# the direct path (gz.msgs.Actuators on command/motor_speed plus gz.msgs.Double on
-# servo_<i>) and the converted path (gz.msgs.Double_V on command/raw_actuators,
-# which the model's gz_double_v_bridge turns into those same two commands). It
-# starts nothing, stops nothing, and asserts no verdict: the rates and the two
-# motion reports are printed and written out for a human to judge against the
-# O-01 and O-02 observations of the test path.
+# The entrypoint starts the world, waits for its topics and owns Gazebo's
+# lifecycle; this script only attaches to that running world. It commands the
+# model's actuator inputs so the rotors turn and the gimbal joints move, and
+# captures each HIL topic's publish rate into its own file. Both ways into the
+# model are exercised, one at a time: the direct path (gz.msgs.Actuators on
+# command/motor_speed plus gz.msgs.Double on servo_<i>) and the converted path
+# (gz.msgs.Double_V on command/raw_actuators, which the model's
+# gz_double_v_bridge turns into those same two commands). It starts and stops no
+# Gazebo, and asserts no verdict: the rates and the two motion reports are
+# printed and written out for a human to judge against the O-01 and O-02
+# observations of the test path.
 #
 # The identity is fixed on purpose: one world (`default`), one vehicle
-# (`x500_gimbal`), one output directory. The kit ships one demo, and a knob
+# (`x500_gimbal`), and one output directory - the run report the entrypoint
+# creates and names in PX4_HITL_GZ_REPORT_DIR. The kit ships one demo, and a knob
 # would only imply it can run something else.
 #
-# Usage: px4-hitl-gz-check-model [--help]
+# Usage: px4-hitl-gz-check-gz-double-v-bridge [--help]
 
 set -eu
 
-out_dir=/tmp/px4-hitl-gz-check
+out_dir=${PX4_HITL_GZ_REPORT_DIR:-}
 
 vehicle=x500_gimbal
 world=default
@@ -68,18 +70,17 @@ converted_command=0.1
 
 usage() {
   cat <<'EOF'
-Usage: px4-hitl-gz-check-model [--help]
+Usage: px4-hitl-gz-check-gz-double-v-bridge [--help]
 
-Checks the demo model of a world that is already running in this container:
-commands the four rotors and the three gimbal joints through both actuator
-paths, captures the pose around each of them, and captures each of the five HIL
-topics' publish rate.
+Checks the demo model of the world the entrypoint started: commands the four
+rotors and the three gimbal joints through both actuator paths, captures the pose
+around each of them, and captures each of the five HIL topics' publish rate.
 
   --help  print this message.
 
-The check attaches to the running world; it does not start or stop Gazebo. Run
-it from the host through `run-model-check.sh`, or by hand with `docker compose
-up -d gazebo-headless-no-gpu` and `docker compose exec ...`.
+It attaches to the running world; it does not start or stop Gazebo. The entrypoint
+runs it for PX4_HITL_GZ_TEST_MODE=bridge, and it writes into the run report it
+names in PX4_HITL_GZ_REPORT_DIR.
 
 Two paths into the model, one at a time, because both write
 /x500_gimbal/command/motor_speed (the direct path's input and the converter's
@@ -92,14 +93,15 @@ output):
              servo values, so the rotors turn and the joints travel through that
              path as well. The joints read the aux channels (pos_cmd_map 4 5 6)
              and are not scaled, so they land on the direct path's target. The
-             converter ships in a built runtime package's gz-plugins/, so that
-             package has to be built before this path can work.
+             converter is the runtime package's gz-plugins/, found under
+             PX4_HITL_GZ_ROOT, so that package has to exist before this path can
+             work.
 
 Everything is fixed: world `default`, vehicle `x500_gimbal`, and the output
-directory /tmp/px4-hitl-gz-check (recreated on every run). 100 spins the rotors
-without lifting the model; 0.4 travels the gimbal joints. Each sensor rate is
-compared with the SDF `update_rate` (250 Hz) within +/-20%; the pose topic has
-no `update_rate` and is only recorded.
+directory PX4_HITL_GZ_REPORT_DIR (the run's report, created by the entrypoint).
+100 spins the rotors without lifting the model; 0.4 travels the gimbal joints.
+Each sensor rate is compared with the SDF `update_rate` (250 Hz) within +/-20%;
+the pose topic has no `update_rate` and is only recorded.
 
 Exit status: 0 when the run produced its evidence, even if a rate is outside
 tolerance; non-zero for a mechanical failure (no running world, a required
@@ -272,9 +274,9 @@ command_model_converted() {
   # A Double_V that produces no Actuators means the converter is not there: the
   # plugin did not load, or it is not subscribed to this topic. That is a
   # mechanical fault of the fixture, not an observation to report, because the
-  # path this task exists to prove has not been exercised at all.
+  # path this run exists to prove has not been exercised at all.
   [ -s "$out_dir/motor-speed-echo-converted.txt" ] \
-    || die "no Actuators on $motor_topic after publishing Double_V on $raw_topic: the converter did not consume the raw actuator command (is a built runtime package mounted at /gazebo-plugins, and did the model's gz_double_v_bridge plugin load?)"
+    || die "no Actuators on $motor_topic after publishing Double_V on $raw_topic: the converter did not consume the raw actuator command (is libpendarlab-gz_double_v_bridge.so under ${PX4_HITL_GZ_ROOT:-unknown}/gz-plugins, on GZ_SIM_SYSTEM_PLUGIN_PATH, and did the model's gz_double_v_bridge plugin load?)"
   say "converted command: gz.msgs.Double_V $converted_command x4 on channels 0..3 (motors), $gimbal_command x3 on channels 4..6 (gimbal aux) of $raw_topic"
   say "converted output:  $(tr -s ' \n' ' ' < "$out_dir/motor-speed-echo-converted.txt") on $motor_topic"
   for servo in 0 1 2; do
@@ -326,11 +328,12 @@ while [ $# -gt 0 ]; do
 done
 
 # --- output directory --------------------------------------------------------
-# A fixed container path, cleared on every run: a stale rate file from an
-# earlier run must never be mistaken for this run's evidence, and the host side
-# copies exactly this directory out.
-rm -rf "$out_dir" || die "cannot clear the output directory: $out_dir"
-mkdir -p "$out_dir" || die "cannot create the output directory: $out_dir"
+# The run's report, created by the entrypoint and named in the environment: this
+# script never clears it, because the report already holds the config copy and
+# Gazebo's log. It only fails when there is no writable report to write into.
+[ -n "$out_dir" ] \
+  || die "PX4_HITL_GZ_REPORT_DIR is not set: this check writes into the run report the entrypoint creates; run it through the entrypoint (PX4_HITL_GZ_TEST_MODE=bridge)"
+[ -d "$out_dir" ] || die "the output directory does not exist: $out_dir"
 : > "$out_dir/summary.txt" || die "cannot write to the output directory: $out_dir"
 
 # --- the expected topics -----------------------------------------------------
@@ -347,11 +350,11 @@ pose /model/$vehicle/pose step yes
 motor_speed $motor_topic - no
 EOF
 
-say "px4_hitl_gz model check: world $world, vehicle $vehicle"
-say "attached to the running world; evidence in $out_dir"
+say "px4_hitl_gz bridge check: world $world, vehicle $vehicle"
+say "attached to the world the entrypoint started; evidence in $out_dir"
 
-# The resolved Gazebo version is part of the test path's per-run record,
-# so it is captured next to the rates rather than retyped into the report.
+# The resolved Gazebo version is part of the test path's per-run record. The
+# entrypoint records it too; this keeps the check's own summary self-contained.
 gz sim --versions > "$out_dir/gazebo-version.txt" 2>/dev/null || true
 gazebo_version=$(head -n 1 "$out_dir/gazebo-version.txt" 2>/dev/null || true)
 say "Gazebo version: ${gazebo_version:-unknown}"

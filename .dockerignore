@@ -1,0 +1,11 @@
+# Build context of test/px4_hitl_gz/Dockerfile is the repository root.
+#
+# The image builds the bundle's runtime package from CMakeLists.txt, bundles/,
+# cmake/ and resources/ and then FakeAutopilot from
+# test/px4_hitl_gz/fake-autopilot/. Everything else in the tree is unrelated to
+# that build, and the Git objects and local build trees are large enough to be
+# worth keeping out of the context.
+.git
+install/
+build*/
+test/px4_hitl_gz/fake-autopilot/build/

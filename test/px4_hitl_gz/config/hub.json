@@ -1,0 +1,46 @@
+// Test configuration for the px4_hitl_gz test setup (mounted at
+// /px4_hitl_gz-config, run as `$PX4_HITL_GZ_ROOT/mavlink_hub --config
+// /px4_hitl_gz-config/hub.json`).
+//
+// Derived from the package's rendered config/udp.json: the same agent and
+// transport library lists, so a run exercises the package's own plugin set.
+//
+// The library paths are package-relative on purpose: the package launcher cd's
+// to the package root before it starts the hub, so `plugins/...` resolves under
+// whichever root is in use - the baked /px4_hitl_gz or a developer's
+// /px4_hitl_gz-override. The startup plan path is absolute on purpose: a
+// relative one would also resolve inside the package and never find the mount.
+// It is the one deliberate difference from the package's rendered udp.json.
+{
+  "agent_lib_list": [
+    {
+      "name": "heartbeat_generator",
+      "path": "plugins/libmavlink_hub_heartbeat_generator.so",
+      "sym": "getHeartbeatAgentDefinition"
+    },
+    {
+      "name": "gz_agent",
+      "path": "plugins/libmavlink_hub_gz_agent.so",
+      "sym": "getGzAgentDefinition"
+    },
+    {
+      "name": "presence_monitor",
+      "path": "plugins/libmavlink_hub_presence_monitor.so",
+      "sym": "getPresenceMonitorAgentDefinition"
+    }
+  ],
+  "transport_lib_list": [
+    {
+      "name": "SerialByteTransport",
+      "path": "plugins/libpendarlab-serial_byte_transport.so",
+      "sym": "getSerialByteTransportDefinition"
+    },
+    {
+      "name": "UdpByteTransport",
+      "path": "plugins/libpendarlab-udp_byte_transport.so",
+      "sym": "getUdpByteTransportDefinition"
+    }
+  ],
+  "path_to_startup_user_plan": "/px4_hitl_gz-config/user-plan.json",
+  "apply_user_plan_on_startup": true
+}

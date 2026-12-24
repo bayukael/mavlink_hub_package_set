@@ -1,13 +1,20 @@
-# The px4_hitl_gz Gazebo demo, in four run modes.
+# The px4_hitl_gz test setup, in four run modes and two observation modes.
 #
-# `docker compose up` is the default: the `gazebo` service, a window rendered on
-# the host's NVIDIA GPU. The other three modes are services behind profiles, and
-# every one of them is selected by naming it:
+# One command and two variables select everything:
 #
-#   docker compose up                          # gazebo                    GUI + GPU
-#   docker compose up gazebo-headless           # headless                  no GUI + GPU
-#   docker compose up gazebo-gui-no-gpu         # gui-no-gpu                GUI, software GL
-#   docker compose up gazebo-headless-no-gpu    # headless-no-gpu           no GUI, software GL
+#   export PX4_HITL_GZ_OUTPUT=~/px4-hitl-gz/reports   # required, must exist
+#   export PX4_HITL_GZ_TEST_MODE=bridge               # required: bridge | agent
+#   docker compose up gazebo-headless-no-gpu          # or one of the four services
+#
+# `PX4_HITL_GZ_TEST_MODE` chooses what is observed, not how the simulation is
+# rendered: `bridge` drives the converter and exits, `agent` runs the packaged
+# hub with FakeAutopilot until Ctrl-C. The service keeps choosing the GUI/GPU
+# combination:
+#
+#   gazebo                    GUI + GPU           (the default, unnamed `up`)
+#   gazebo-headless           no GUI + GPU
+#   gazebo-gui-no-gpu         GUI, software GL
+#   gazebo-headless-no-gpu    no GUI, software GL (no GPU, no display needed)
 #
 # Always name the service. `docker compose --profile headless up` (without a
 # service name) would start the unprofiled `gazebo` service as well, which is two
@@ -23,48 +30,91 @@
 # device request, the driver capabilities and the EGL/GLX vendor pins are all
 # NVIDIA-specific. On an AMD or Intel machine, use the two no-gpu modes.
 #
-# The resources, the entrypoint, the model check and the actuator converter are
-# mounted rather than baked into the image, so an SDF, entrypoint or check edit is
-# picked up by the next `docker compose up` with no rebuild. All four are
-# read-only. Every service lists the entrypoint, the check and the converter
-# mounts (a service without the first would run with no entrypoint at all), while
-# only the services that need the resource and X mounts list them: compose has no
-# conditional mounts, and a bind source that does not exist is silently created as
-# an empty root-owned directory on the host, which must never happen on a machine
-# that only runs the headless modes.
+# `PX4_HITL_GZ_OUTPUT` is interpolated with `:?`, so every compose command run in
+# that shell needs it - including `config` and `down`, because compose
+# interpolates the whole file before doing anything. That is the price of
+# `create_host_path: false`, which is the only way to make a missing report
+# directory an error instead of an empty root-owned directory: a bind source that
+# does not exist is silently created otherwise.
+#
+# The image is built from the repository root and carries the bundle's runtime
+# package and FakeAutopilot. What is mounted is what should stay editable without
+# a rebuild: the entrypoint and the two check scripts, the demo world's resources
+# and the config fixture. All of them are read-only. The report directory is the
+# only writable mount.
 
 # --- shared fragments -------------------------------------------------------
 # Anchors merge maps, not sequences, and a service's own key wins over a merged
 # one, so each environment group is its own anchor and the services merge the
 # groups they need.
 x-gazebo: &gazebo
-  build: .
+  build:
+    # The superbuild's inputs live at the repository root, and the Dockerfile
+    # copies them from there; a context of this directory would not carry them.
+    context: ../..
+    dockerfile: test/px4_hitl_gz/Dockerfile
   image: px4_hitl_gz-gazebo:local
   init: true
+  # The hub's TUI report is the agent mode's primary evidence, and FTXUI draws
+  # nothing useful into a pipe. `docker compose up <service>` attached gives it
+  # the terminal; these two keep that terminal a TTY even when compose is driven
+  # from a script.
+  tty: true
+  stdin_open: true
+
+# The two variables the entrypoint reads. PX4_HITL_GZ_TEST_MODE is passed
+# through unresolved on purpose: the entrypoint validates it and prints the two
+# valid values, before Gazebo is started, so an unset mode is the kit's own error
+# message rather than a compose interpolation error.
+x-test-env: &test-env
+  PX4_HITL_GZ_PACKAGE: "${PX4_HITL_GZ_PACKAGE:-}"
+  PX4_HITL_GZ_TEST_MODE: "${PX4_HITL_GZ_TEST_MODE:-}"
 
 # The resource tree the entrypoint runs. The entrypoint expects exactly this
 # mount target (/gazebo-resources): it hardcodes /gazebo-resources/models and
-# /gazebo-resources/worlds/default.sdf, so do not move it.
+# /gazebo-resources/worlds/default.sdf, so do not move it. The demo world and
+# models always come from here, never from the package's own
+# share/gazebo-resources copy.
 x-resources: &resources ../../resources/px4_hitl_gz/gazebo-resources:/gazebo-resources:ro
 # The entrypoint is mounted at the image's ENTRYPOINT path, so editing it needs
 # no rebuild.
 x-entrypoint: &entrypoint ./entrypoint.sh:/usr/local/bin/px4-hitl-gz-entrypoint:ro
-# The model check (run-model-check.sh) is mounted the same way and for the same
-# reason: an edit must not need an image rebuild. It attaches to the world the
-# entrypoint runs, so it is a sibling of the server, not its entrypoint.
-x-check: &check ./check-model.sh:/usr/local/bin/px4-hitl-gz-check-model:ro
-# The actuator converter the model names in its SDF. It is not in the image: it
-# comes from a built runtime package, because that is the artifact whose
-# deliverability this kit is checking. The entrypoint hardcodes /gazebo-plugins
-# as Gazebo's system-plugin search path, so the mount target must stay put; the
-# source is <package>/gz-plugins, where `cmake --install -DBUNDLE=px4_hitl_gz`
-# puts libpendarlab-gz_double_v_bridge.so. The default is the package a repo-root
-# `-DCMAKE_INSTALL_PREFIX=install` produces (the repo ignores install/); point
-# PX4_HITL_GZ_PACKAGE at another package root if the bundle was installed
-# elsewhere. The directory must exist before `up`, because a missing bind source
-# would be created empty and root-owned on the host - run-model-check.sh refuses
-# with the build command instead.
-x-gz-plugins: &gz-plugins ${PX4_HITL_GZ_PACKAGE:-../../install/package/px4_hitl_gz}/gz-plugins:/gazebo-plugins:ro
+# One mount per observation mode. The entrypoint runs the one the mode selects;
+# both are mounted so switching modes never needs a compose edit or a rebuild.
+x-bridge-check: &bridge-check ./check-gz-double-v-bridge.sh:/usr/local/bin/px4-hitl-gz-check-gz-double-v-bridge:ro
+x-agent-check: &agent-check ./check-mavlink-hub-gz-agent.sh:/usr/local/bin/px4-hitl-gz-check-mavlink-hub-gz-agent:ro
+# The app config and its user plan as one directory, so the copy in the report is
+# complete. It is mounted outside the package (not over <package>/config or
+# <package>/user-plan) so neither the baked package nor a developer's package is
+# modified.
+x-config: &config ./config:/px4_hitl_gz-config:ro
+# Where the run's report lands. Long syntax because `create_host_path: false`
+# only exists there: with the short syntax a missing host directory would be
+# created, owned by root, which is exactly the failure this setup must not have.
+x-report: &report
+  type: bind
+  source: ${PX4_HITL_GZ_OUTPUT:?set PX4_HITL_GZ_OUTPUT to an existing host directory that receives the run report}
+  target: /px4_hitl_gz-report
+  bind:
+    create_host_path: false
+# The developer's already-built package, if there is one. The target is fixed and
+# the baked package always sits at /px4_hitl_gz, because compose cannot choose a
+# target from a variable - `${VAR:-word}` expands to the variable's value when it
+# is set, and to `word` otherwise, so a target of
+# `${PX4_HITL_GZ_PACKAGE:-/px4_hitl_gz}` would become some path *inside* the
+# baked package. The entrypoint therefore decides which root to run from
+# PX4_HITL_GZ_PACKAGE, and the baked copy stays visible beside the override for
+# comparison. Unset, the source is the placeholder directory: an inert
+# read-only mount of one README, which exists because compose has no conditional
+# mounts - and because mounting `.` instead would bring the kit's own scripts and
+# the git-ignored fake-autopilot/build/ tree into every ordinary container.
+x-override: &override
+  type: bind
+  source: ${PX4_HITL_GZ_PACKAGE:-./override-placeholder}
+  target: /px4_hitl_gz-override
+  read_only: true
+  bind:
+    create_host_path: false
 x-x11: &x11 /tmp/.X11-unix:/tmp/.X11-unix:ro
 x-cookie: &cookie ${XAUTHORITY:-$HOME/.Xauthority}:/root/.Xauthority:ro
 
@@ -111,11 +161,14 @@ services:
     <<: *gazebo
     gpus: all
     environment:
-      <<: [*gpu-env, *gui-env]
+      <<: [*gpu-env, *gui-env, *test-env]
     volumes:
       - *entrypoint
-      - *check
-      - *gz-plugins
+      - *bridge-check
+      - *agent-check
+      - *config
+      - *report
+      - *override
       - *resources
       - *x11
       - *cookie
@@ -130,11 +183,14 @@ services:
     profiles: ["headless"]
     gpus: all
     environment:
-      <<: *gpu-env
+      <<: [*gpu-env, *test-env]
     volumes:
       - *entrypoint
-      - *check
-      - *gz-plugins
+      - *bridge-check
+      - *agent-check
+      - *config
+      - *report
+      - *override
       - *resources
     command: ["--headless"]
 
@@ -144,14 +200,17 @@ services:
     <<: *gazebo
     profiles: ["gui-no-gpu"]
     environment:
-      <<: *gui-env
+      <<: [*gui-env, *test-env]
       # The image already sets LIBGL_ALWAYS_SOFTWARE=1; this is explicit because
       # this is the mode that must not probe for a GPU.
       LIBGL_ALWAYS_SOFTWARE: "1"
     volumes:
       - *entrypoint
-      - *check
-      - *gz-plugins
+      - *bridge-check
+      - *agent-check
+      - *config
+      - *report
+      - *override
       - *resources
       - *x11
       - *cookie
@@ -159,14 +218,18 @@ services:
     command: ["--gui"]
 
   # No window, software OpenGL: the zero-dependency mode, and the one the
-  # follow-up checks use.
+  # verification runs use.
   # `docker compose up gazebo-headless-no-gpu`.
   gazebo-headless-no-gpu:
     <<: *gazebo
     profiles: ["headless-no-gpu"]
+    environment: *test-env
     volumes:
       - *entrypoint
-      - *check
-      - *gz-plugins
+      - *bridge-check
+      - *agent-check
+      - *config
+      - *report
+      - *override
       - *resources
     command: ["--headless"]
