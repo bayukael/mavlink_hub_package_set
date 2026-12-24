@@ -215,18 +215,24 @@ done
 write_observations
 
 # --- FakeAutopilot -----------------------------------------------------------
-# 0.1 on channels 0..3 (its defaults) makes the agent's output carry a known
-# non-zero value. It has no RUNPATH, so the package's lib/ comes from
-# LD_LIBRARY_PATH - not from a build tree. The runtime package ships the transport
-# plugins as `plugins/libpendarlab-*.so` with a versioned SONAME and no versioned
-# file, while FakeAutopilot has a NEEDED on
+# 0.3 on channels 0..7 makes the agent's output carry a known non-zero value on
+# every output the model consumes: 0..3 are the four motors and 4..6 the gimbal
+# aux channels the model's pos_cmd_map reads, so the gimbal travels instead of
+# standing at rest. 0.3 is also the joint controllers' cmd_max, so the joints
+# reach their full commanded angle, and on the motors it is still below lift. It
+# has no RUNPATH, so the package's lib/ comes from LD_LIBRARY_PATH - not from a
+# build tree. The runtime package ships the transport plugins as
+# `plugins/libpendarlab-*.so` with a versioned SONAME and no versioned file,
+# while FakeAutopilot has a NEEDED on
 # `libpendarlab-udp_byte_transport.so.1`; LD_LIBRARY_PATH alone cannot satisfy
 # that name, so the transport is preloaded from the active package root - by
 # SONAME, which is what the loader then reuses. Both streams go to the log: a
 # loader or bind failure is evidence too.
 LD_LIBRARY_PATH="$pkg_root/lib" \
 LD_PRELOAD="$pkg_root/plugins/libpendarlab-udp_byte_transport.so" \
-  "$fake_autopilot" --rate 50 --value 0.1 \
+  "$fake_autopilot" --rate 50 --value 0.3 \
+  --channel 0 --channel 1 --channel 2 --channel 3 \
+  --channel 4 --channel 5 --channel 6 --channel 7 \
   > "$out_dir/FakeAutopilot.log" 2>&1 &
 fake_pid=$!
 

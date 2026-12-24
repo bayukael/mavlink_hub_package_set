@@ -108,7 +108,7 @@ side effect. To iterate on a component without rebuilding the image, see
 
 ## How to run
 
-Two environment variables and one compose command. The variables are read by the
+Two environment variables and one compose service. The variables are read by the
 compose file, so they must be set in the shell that runs **every** compose
 command for this kit, including `config` and `down`:
 
@@ -139,9 +139,35 @@ the simulation is rendered**; the two are orthogonal:
 Always **name the service**: naming it enables its profile implicitly, so no
 `--profile` flag is ever needed, and it is what keeps the unprofiled `gazebo`
 service out of the other modes. `docker compose --profile headless up` *without*
-a service name would start `gazebo` as well - two Gazebos on one world. Always run
-**attached** (not `-d`): the agent mode's report is a live TUI and needs the
-terminal.
+a service name would start `gazebo` as well - two Gazebos on one world.
+
+### Terminal for the agent TUI
+
+`bridge` needs no interaction, and `docker compose up <service>` is enough. The
+`agent` report is a live TUI, so it needs a terminal of the right size whose
+input reaches the hub. With Docker Compose v5.8.1, `docker compose up` provides
+neither: the container's terminal stays 0x0, so FTXUI falls back to 80x24 and the
+right-hand panes are clipped; compose prefixes every line with
+`container-name | `, which shifts the frame; and stdin is not forwarded, so the
+overview column separators cannot be dragged and keys do not arrive. Start
+detached and attach instead - `docker attach` sizes the terminal from yours,
+forwards window resizes and forwards input, and streams the frame without a
+prefix:
+
+```sh
+docker compose up -d gazebo-headless-no-gpu
+docker attach "$(docker compose ps -q gazebo-headless-no-gpu)"
+```
+
+Ctrl-C in the attached terminal ends the run, and the entrypoint still stops
+Gazebo and hands the report over; `docker attach` then returns the container's
+exit status, so a mechanical failure is visible directly. Ctrl-P Ctrl-Q detaches
+and leaves the run alive; stop it with `docker compose down` from the same shell.
+A compose version that sizes and forwards the terminal makes plain `up` work
+again; until then this is the reliable way to read the TUI. (The alternatives - a
+newer compose, a host wrapper, sizing the pty from an environment variable, a
+hub-side fallback - each trade a dependency for this two-command form; none is
+worth taking inside the kit.)
 
 `PX4_HITL_GZ_TEST_MODE` is validated by the entrypoint before anything is created
 or started. Unset or unknown, it prints the two valid values, starts no Gazebo
@@ -279,20 +305,23 @@ end** of the MAVLink link.
 - **Runs:** Gazebo (the entrypoint), then `check-mavlink-hub-gz-agent.sh`, which
   starts FakeAutopilot, one `gz topic -f` logger per observed topic, one bounded
   `gz topic -e -n 1` sample of the hub's actuator output, and then the hub in the
-  foreground with `config/hub.json`. The converter is present and consumes the
-  agent's `Double_V`, but it is not the subject: observing it here would
-  duplicate `bridge`.
+  foreground with `config/hub.json`. FakeAutopilot commands 0.3 on channels 0..7,
+  so the four rotors turn and the three gimbal joints travel to the controllers'
+  `cmd_max`; the converter is present and consumes the agent's `Double_V`, but it
+  is not the subject: observing it here would duplicate `bridge`.
 - **Ends:** when the tester stops it with Ctrl-C. There is no fixed duration,
   because the point is to watch the live report for as long as it takes.
 - **Reports:** `observations.txt` (the template the tester fills in),
   `FakeAutopilot.log`, one `gz-topic-<name>.log` per topic, and
-  `raw-actuators-sample.txt` with the commanded 0.1 on channels 0..3.
+  `raw-actuators-sample.txt` with the commanded 0.3 on channels 0..7 and 0 on
+  8..15.
 - **Exit:** 0 for a run that produced its evidence, including one ended by
   Ctrl-C; non-zero only for a mechanical failure (no report directory, no package
   or hub launcher, no FakeAutopilot, a topic that never appears, a bad argument).
-  A Ctrl-C that reaches the entrypoint as a signal exits the *container* with 130
-  (143 on `docker stop`) after it has stopped the hub and Gazebo and written the
-  report: that is the stop, not a verdict.
+  Ctrl-C typed into the attached terminal is handled by the agent script, so the
+  container exits 0 after the report is written. A signal delivered to the
+  entrypoint itself (`docker kill -s INT`, `docker stop`) exits the *container*
+  with 130/143 after the same teardown: that is the stop, not a verdict.
 
 Start order is Gazebo (entrypoint) then FakeAutopilot then the hub. The first
 seconds are a **recorded transient**: a connected UDP socket can see
@@ -406,13 +435,14 @@ drives the kit, or use `docker compose down` from the same shell.
 The image is the default because a clone-and-test setup must not ask a newcomer to
 build a package first. For iterating on a component, that package build does not
 have to happen inside the image: point `PX4_HITL_GZ_PACKAGE` at an already-built
-runtime package and run the *same* command.
+runtime package and run the *same* commands.
 
 ```sh
 export PX4_HITL_GZ_PACKAGE=/path/to/install/package/px4_hitl_gz
 export PX4_HITL_GZ_OUTPUT=~/px4-hitl-gz/reports
 export PX4_HITL_GZ_TEST_MODE=agent
-docker compose up gazebo-headless-no-gpu
+docker compose up -d gazebo-headless-no-gpu
+docker attach "$(docker compose ps -q gazebo-headless-no-gpu)"
 ```
 
 The mount target is fixed at `/px4_hitl_gz-override`, not over `/px4_hitl_gz`,
@@ -516,8 +546,9 @@ HITL path and a 1280x720 stream at 30 Hz is wasted load in a headless run. Its
 only produces images if something subscribes and requests them.
 
 In the GUI the model is at the world origin, upright, sitting on the ground with
-no motors turning; in the `agent` mode the autopilot's 0.1 on the four motors does
-turn them, and the model is not expected to lift.
+no motors turning; in the `agent` mode FakeAutopilot's 0.3 on channels 0..7 turns
+the four rotors and drives the three gimbal joints to their `cmd_max` angle, and
+the model is not expected to lift.
 
 ## Rendering
 
@@ -643,6 +674,8 @@ the camera's frame rate is unchanged.
   ```sh
   docker compose up --exit-code-from gazebo-headless-no-gpu gazebo-headless-no-gpu
   ```
+  The detached-plus-attach form used for the agent TUI shows it directly:
+  `docker attach` returns the container's exit status when the container stops.
 - **The image must be rebuilt when the package changes.** The image carries the
   package built from this repository's `main` at build time, and the superbuild's
   dependencies are `GIT_TAG main`, so a rebuild is what picks up an upstream
