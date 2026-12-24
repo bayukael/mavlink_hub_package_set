@@ -147,19 +147,16 @@ Report format:  tx_gz|rx_gz|tx_mav|rx_mav
   tx_gz   actuator commands (Double_V) published to Gazebo, Hz
   rx_gz   Gazebo sensor messages received, Hz, in the order
           imu / baro / mag / pose / navsat
-  tx_mav  HIL_SENSOR messages sent to the autopilot, Hz (HIL_SENSOR only; the
-          report has no HIL_GPS column)
+  tx_mav  HIL_SENSOR and HIL_GPS messages sent to the autopilot, Hz, in that
+          order
   rx_mav  HIL_ACTUATOR_CONTROLS messages received from the autopilot, Hz
 
 Each is an integer rate over a five-event window, refreshed every second. A
-healthy run looks like ~50|250/250/250/250/250|250|~50.
+healthy run looks like ~50|250/250/250/250/250|250/250|~50.
 
 FakeAutopilot prints one line per second in FakeAutopilot.log:
 
   rx HIL_SENSOR ~250.0 Hz  rx HIL_GPS ~250.0 Hz  tx HIL_ACTUATOR_CONTROLS ~50.0 Hz
-
-Its "rx HIL_GPS" is the only direct HIL_GPS evidence in this setup: the hub's
-report does not carry a HIL_GPS rate (MHS-35).
 
 elapsed  tx_gz  rx_gz (imu/baro/mag/pose/navsat)  tx_mav  rx_mav  FakeAutopilot (S/G/A)
 -------  -----  -------------------------------  ------  ------  -------------------
