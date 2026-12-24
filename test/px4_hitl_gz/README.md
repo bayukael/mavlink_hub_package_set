@@ -355,21 +355,21 @@ to a file, and the tester transcribes what it shows into `observations.txt`. The
 report line is four groups:
 
 ```text
-tx_gz|rx_gz|tx_mav|rx_mav   e.g.  ~50|250/250/250/250/250|250|~50
+tx_gz|rx_gz|tx_mav|rx_mav   e.g.  ~50|250/250/250/250/250|250/250|~50
 ```
 
 - `tx_gz` - the actuator commands (`Double_V`) published to Gazebo, Hz. This is
   the `gz_agent`'s output, which the converter consumes.
 - `rx_gz` - Gazebo sensor messages received, Hz, in the order
   **imu / baro / mag / pose / navsat**.
-- `tx_mav` - `HIL_SENSOR` messages sent to the autopilot, Hz. The report has no
-  `HIL_GPS` send rate (that is [MHS-35](#a-note-on-mhs-35)).
+- `tx_mav` - `HIL_SENSOR` and `HIL_GPS` messages sent to the autopilot, Hz, in
+  that order.
 - `rx_mav` - `HIL_ACTUATOR_CONTROLS` messages received from the autopilot, Hz.
 
 Each is an integer rate over a five-event window, refreshed every second. With the
 demo world's five topics at 250 Hz and `send_freq` 250, a healthy run looks like
-`~50|250/250/250/250/250|250|~50`. FakeAutopilot's log carries the far-end view,
-one line per second:
+`~50|250/250/250/250/250|250/250|~50`. FakeAutopilot's log carries the far-end
+view, one line per second:
 
 ```text
 rx HIL_SENSOR ~250.0 Hz  rx HIL_GPS ~250.0 Hz  tx HIL_ACTUATOR_CONTROLS ~50.0 Hz
@@ -378,14 +378,6 @@ rx HIL_SENSOR ~250.0 Hz  rx HIL_GPS ~250.0 Hz  tx HIL_ACTUATOR_CONTROLS ~50.0 Hz
 These are **reference values for the tester, not gates**. The ±20% figure in
 `artifacts/MHS-22-px4-hitl-gz-test-path.md` is that document's reference
 tolerance; this setup asserts nothing.
-
-### A note on MHS-35
-
-FakeAutopilot's `rx HIL_GPS` is the only direct `HIL_GPS` evidence in this setup:
-the hub's report counts `HIL_SENSOR` for `tx_mav` and has no GPS column, so the
-agent's GPS path is read from that line alongside the `navsat` column of `rx_gz`.
-Adding a `HIL_GPS` column to the report is MHS-35, not something this setup
-changes.
 
 ## The report
 
