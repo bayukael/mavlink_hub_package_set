@@ -35,6 +35,7 @@ test/px4_hitl_gz/
 ├── entrypoint.sh                    # owns a run: mode, report directory, Gazebo, the selected check
 ├── check-gz-double-v-bridge.sh      # bridge mode: the model and its converter, both actuator paths
 ├── check-mavlink-hub-gz-agent.sh    # agent mode: the packaged hub + gz_agent + FakeAutopilot
+├── start-test.sh                    # host starter: up -d, then attach for the TUI
 ├── config/
 │   ├── hub.json                     # app config (same library lists as the package's udp config)
 │   └── user-plan.json               # one UDP endpoint + one gz_agent
@@ -46,7 +47,8 @@ test/px4_hitl_gz/
 The entrypoint and the two check scripts are mounted into the container at run
 time, never copied into the image, so editing them needs no rebuild. The same is
 true of `config/` and the resource tree. All of those mounts are read-only; the
-report directory is the only writable mount.
+report directory is the only writable mount. `start-test.sh` is the exception: it
+runs on the host and calls compose, so it is not mounted into the container.
 
 ## Requirements
 
@@ -108,15 +110,28 @@ side effect. To iterate on a component without rebuilding the image, see
 
 ## How to run
 
-Two environment variables and one compose service. The variables are read by the
-compose file, so they must be set in the shell that runs **every** compose
-command for this kit, including `config` and `down`:
+The starter script starts the chosen service detached and attaches to its
+container immediately, so the agent TUI gets a terminal of the right size with
+working keyboard and mouse. It stops a previous run of this project first, and
+returns the container's exit status.
 
 ```sh
-export PX4_HITL_GZ_OUTPUT=~/px4-hitl-gz/reports   # required, must already exist
-export PX4_HITL_GZ_TEST_MODE=bridge               # required: bridge | agent
 cd test/px4_hitl_gz
-docker compose up gazebo-headless-no-gpu
+mkdir -p ~/px4-hitl-gz/reports          # the report directory must exist
+./start-test.sh
+```
+
+The three variables are optional and can be set on the command line:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PX4_HITL_GZ_OUTPUT` | `$HOME/px4-hitl-gz/reports` | host report directory; must already exist |
+| `PX4_HITL_GZ_TEST_MODE` | `agent` | `bridge` or `agent` |
+| `PX4_HITL_GZ_SERVICE` | `gazebo-headless-no-gpu` | one of the four services below |
+
+```sh
+PX4_HITL_GZ_OUTPUT=~/runs PX4_HITL_GZ_TEST_MODE=bridge \
+  PX4_HITL_GZ_SERVICE=gazebo-headless ./start-test.sh
 ```
 
 `PX4_HITL_GZ_OUTPUT` is a host directory the run may write into; it has to exist
@@ -124,50 +139,54 @@ beforehand. Each run creates `<PX4_HITL_GZ_OUTPUT>/<timestamp>/` and writes
 everything there (see [The report](#the-report)). A directory that does not exist
 is an error, not something the run creates: the compose mount uses
 `create_host_path: false` so a missing directory can never appear owned by root,
-and the entrypoint refuses a missing or unwritable mount naming it.
+and the script refuses it before starting anything. A relative path means the
+directory you call the script from, not the kit directory.
 
-`PX4_HITL_GZ_TEST_MODE` chooses **what is observed**. The service chooses **how
-the simulation is rendered**; the two are orthogonal:
+`PX4_HITL_GZ_TEST_MODE` chooses **what is observed**. `PX4_HITL_GZ_SERVICE`
+chooses **how the simulation is rendered**; the two are orthogonal:
 
-| Command | Service | Window | Rendering |
-| --- | --- | --- | --- |
-| `docker compose up` | `gazebo` | yes | NVIDIA GPU |
-| `docker compose up gazebo-headless` | `gazebo-headless` | no | NVIDIA GPU |
-| `docker compose up gazebo-gui-no-gpu` | `gazebo-gui-no-gpu` | yes | software (llvmpipe) |
-| `docker compose up gazebo-headless-no-gpu` | `gazebo-headless-no-gpu` | no | software (llvmpipe) |
+| `PX4_HITL_GZ_SERVICE` | Window | Rendering |
+| --- | --- | --- |
+| `gazebo` | yes | NVIDIA GPU |
+| `gazebo-headless` | no | NVIDIA GPU |
+| `gazebo-gui-no-gpu` | yes | software (llvmpipe) |
+| `gazebo-headless-no-gpu` | no | software (llvmpipe) |
 
-Always **name the service**: naming it enables its profile implicitly, so no
-`--profile` flag is ever needed, and it is what keeps the unprofiled `gazebo`
-service out of the other modes. `docker compose --profile headless up` *without*
-a service name would start `gazebo` as well - two Gazebos on one world.
+The script passes the service name to `docker compose up -d <service>` and then
+attaches to that service's container. Naming the service enables its profile
+implicitly, so no `--profile` flag is ever needed, and it is what keeps the
+unprofiled `gazebo` service out of the other modes.
+`docker compose --profile headless up` *without* a service name would start
+`gazebo` as well - two Gazebos on one world.
 
 ### Terminal for the agent TUI
 
-`bridge` needs no interaction, and `docker compose up <service>` is enough. The
+`start-test.sh` exists because of this. `bridge` needs no interaction, but the
 `agent` report is a live TUI, so it needs a terminal of the right size whose
 input reaches the hub. With Docker Compose v5.8.1, `docker compose up` provides
 neither: the container's terminal stays 0x0, so FTXUI falls back to 80x24 and the
 right-hand panes are clipped; compose prefixes every line with
 `container-name | `, which shifts the frame; and stdin is not forwarded, so the
-overview column separators cannot be dragged and keys do not arrive. Start
-detached and attach instead - `docker attach` sizes the terminal from yours,
-forwards window resizes and forwards input, and streams the frame without a
-prefix:
+overview column separators cannot be dragged and keys do not arrive.
+
+The starter does what the working recipe does, in one command:
 
 ```sh
-docker compose up -d gazebo-headless-no-gpu
-docker attach "$(docker compose ps -q gazebo-headless-no-gpu)"
+docker compose up -d <service>
+docker attach "$(docker compose ps -q <service>)"
 ```
+
+`docker attach` sizes the terminal from yours, forwards window resizes and input,
+and streams the frame without a prefix. Attaching immediately also matters for
+the mouse: the hub enables mouse reporting once, when it starts, and a later
+attach would miss it.
 
 Ctrl-C in the attached terminal ends the run, and the entrypoint still stops
 Gazebo and hands the report over; `docker attach` then returns the container's
-exit status, so a mechanical failure is visible directly. Ctrl-P Ctrl-Q detaches
-and leaves the run alive; stop it with `docker compose down` from the same shell.
-A compose version that sizes and forwards the terminal makes plain `up` work
-again; until then this is the reliable way to read the TUI. (The alternatives - a
-newer compose, a host wrapper, sizing the pty from an environment variable, a
-hub-side fallback - each trade a dependency for this two-command form; none is
-worth taking inside the kit.)
+exit status, so the script returns a mechanical failure directly. Ctrl-P Ctrl-Q
+detaches and leaves the run alive; stop it with `docker compose down` from the
+same shell. A compose version that sizes and forwards the terminal makes plain
+`up` work again; until then the starter is the reliable way to read the TUI.
 
 `PX4_HITL_GZ_TEST_MODE` is validated by the entrypoint before anything is created
 or started. Unset or unknown, it prints the two valid values, starts no Gazebo
@@ -187,8 +206,8 @@ silently created as an empty root-owned directory on the host.
 
 ```sh
 cd test/px4_hitl_gz
-docker compose up                    # window, rendered on the GPU
-docker compose up gazebo-gui-no-gpu  # window, rendered on the CPU
+PX4_HITL_GZ_SERVICE=gazebo ./start-test.sh             # window, rendered on the GPU
+PX4_HITL_GZ_SERVICE=gazebo-gui-no-gpu ./start-test.sh  # window, rendered on the CPU
 ```
 
 Either needs three things from the host, and all three are environment, not
@@ -216,14 +235,14 @@ then the mounted cookie is not the one that display accepts: `XAUTHORITY` is
 empty, or it points at another session's file. Either point it at the right file
 
 ```sh
-XAUTHORITY=/path/to/cookie docker compose up
+XAUTHORITY=/path/to/cookie PX4_HITL_GZ_SERVICE=gazebo ./start-test.sh
 ```
 
 or authorize the container's root user on the display and skip the cookie:
 
 ```sh
 xhost +SI:localuser:root     # local connections for uid 0 only, once per X session
-docker compose up
+PX4_HITL_GZ_SERVICE=gazebo ./start-test.sh
 xhost -SI:localuser:root     # revoke when done
 ```
 
@@ -402,8 +421,9 @@ cleanly), the files stay owned by root - the entrypoint warns when it knows, and
 **The variables are interpolated for every compose command.** `:?` in the report
 mount means compose refuses to do anything in a shell without
 `PX4_HITL_GZ_OUTPUT`, including `docker compose down` and
-`docker compose config`. So keep the two variables exported in the shell that
-drives the kit, or use `docker compose down` from the same shell.
+`docker compose config`. `start-test.sh` exports both for its own compose calls;
+a manual `docker compose` command (inspection, `exec`, `down`) still needs the
+same values in that shell.
 
 ## Reading a bridge run
 
@@ -435,15 +455,16 @@ drives the kit, or use `docker compose down` from the same shell.
 The image is the default because a clone-and-test setup must not ask a newcomer to
 build a package first. For iterating on a component, that package build does not
 have to happen inside the image: point `PX4_HITL_GZ_PACKAGE` at an already-built
-runtime package and run the *same* commands.
+runtime package and run the *same* starter.
 
 ```sh
 export PX4_HITL_GZ_PACKAGE=/path/to/install/package/px4_hitl_gz
-export PX4_HITL_GZ_OUTPUT=~/px4-hitl-gz/reports
-export PX4_HITL_GZ_TEST_MODE=agent
-docker compose up -d gazebo-headless-no-gpu
-docker attach "$(docker compose ps -q gazebo-headless-no-gpu)"
+PX4_HITL_GZ_OUTPUT=~/px4-hitl-gz/reports ./start-test.sh
 ```
+
+The starter's defaults are `agent` and `gazebo-headless-no-gpu`; set
+`PX4_HITL_GZ_TEST_MODE` or `PX4_HITL_GZ_SERVICE` to use another mode or another
+rendering. The package override itself is unchanged.
 
 The mount target is fixed at `/px4_hitl_gz-override`, not over `/px4_hitl_gz`,
 for two reasons: compose cannot choose a mount target from a variable
@@ -609,7 +630,9 @@ run is up (it stays up until Ctrl-C, so there is time to look), run in a second
 shell:
 
 ```sh
-# same PX4_HITL_GZ_OUTPUT and PX4_HITL_GZ_TEST_MODE as the run
+# in a second shell: export the two variables the run was started with
+export PX4_HITL_GZ_OUTPUT=~/px4-hitl-gz/reports
+export PX4_HITL_GZ_TEST_MODE=agent
 docker compose exec gazebo-headless sh -c \
   'for p in $(pgrep -f "gz sim"); do grep -oE "lib(EGL|GLX)_(nvidia|mesa)[^ ]*" /proc/$p/maps; done | sort -u'
 ```
@@ -674,8 +697,8 @@ the camera's frame rate is unchanged.
   ```sh
   docker compose up --exit-code-from gazebo-headless-no-gpu gazebo-headless-no-gpu
   ```
-  The detached-plus-attach form used for the agent TUI shows it directly:
-  `docker attach` returns the container's exit status when the container stops.
+  `start-test.sh` uses the attach form, so it returns the container's exit status
+  when the container stops.
 - **The image must be rebuilt when the package changes.** The image carries the
   package built from this repository's `main` at build time, and the superbuild's
   dependencies are `GIT_TAG main`, so a rebuild is what picks up an upstream
