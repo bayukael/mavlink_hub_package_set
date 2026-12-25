@@ -1,14 +1,15 @@
-# The px4_hitl_gz test setup, in four run modes and two observation modes.
+# The px4_hitl_gz test setup, in four run modes and three observation modes.
 #
 # One command and two variables select everything:
 #
 #   export PX4_HITL_GZ_OUTPUT=~/px4-hitl-gz/reports   # required, must exist
-#   export PX4_HITL_GZ_TEST_MODE=bridge               # required: bridge | agent
+#   export PX4_HITL_GZ_TEST_MODE=bridge               # required: bridge | agent | px4_sitl
 #   docker compose up gazebo-headless-no-gpu          # or one of the four services
 #
 # `PX4_HITL_GZ_TEST_MODE` chooses what is observed, not how the simulation is
 # rendered: `bridge` drives the converter and exits, `agent` runs the packaged
-# hub with FakeAutopilot until Ctrl-C. The service keeps choosing the GUI/GPU
+# hub with FakeAutopilot until Ctrl-C, and `px4_sitl` runs the packaged hub with
+# PX4 SITL as the autopilot until Ctrl-C. The service keeps choosing the GUI/GPU
 # combination:
 #
 #   gazebo                    GUI + GPU           (the default, unnamed `up`)
@@ -20,6 +21,10 @@
 # service name) would start the unprofiled `gazebo` service as well, which is two
 # Gazebos on one world. Naming a service also enables its profile implicitly, so
 # no `--profile` flag is ever needed.
+#
+# `px4_sitl` is the only mode with a second container: the `px4-sitl` service
+# runs PX4 and nothing else, on host networking, and is started beside the
+# Gazebo service. See "The three modes" in README.md.
 #
 # `headless` here means "no window", not "no rendering": the camera sensor still
 # needs an offscreen context, so `gazebo-headless` renders on the GPU and
@@ -39,9 +44,9 @@
 #
 # The image is built from the repository root and carries the bundle's runtime
 # package and FakeAutopilot. What is mounted is what should stay editable without
-# a rebuild: the entrypoint and the two check scripts, the demo world's resources
-# and the config fixture. All of them are read-only. The report directory is the
-# only writable mount.
+# a rebuild: the entrypoint and the three check scripts, the demo world's
+# resources and the config fixture. All of them are read-only. The report
+# directory is the only writable mount.
 
 # --- shared fragments -------------------------------------------------------
 # Anchors merge maps, not sequences, and a service's own key wins over a merged
@@ -55,6 +60,13 @@ x-gazebo: &gazebo
     dockerfile: test/px4_hitl_gz/Dockerfile
   image: px4_hitl_gz-gazebo:local
   init: true
+  # px4_sitl only: PX4 SITL is the TCP client of its simulator link, so the kit
+  # side is the server and PX4 needs a route to it. The px4-sitl container runs
+  # on host networking (for QGC's UDP 14550), and this loopback-only mapping is
+  # that route: PX4 dials 127.0.0.1:4560, the check's socat listens behind it.
+  # The port is unused in bridge and agent, where nothing listens inside.
+  ports:
+    - "127.0.0.1:4560:4560/tcp"
   # The hub's TUI report is the agent mode's primary evidence, and FTXUI draws
   # nothing useful into a pipe. `docker compose up <service>` attached gives it
   # the terminal; these two keep that terminal a TTY even when compose is driven
@@ -63,8 +75,8 @@ x-gazebo: &gazebo
   stdin_open: true
 
 # The two variables the entrypoint reads. PX4_HITL_GZ_TEST_MODE is passed
-# through unresolved on purpose: the entrypoint validates it and prints the two
-# valid values, before Gazebo is started, so an unset mode is the kit's own error
+# through unresolved on purpose: the entrypoint validates it and prints the valid
+# values, before Gazebo is started, so an unset mode is the kit's own error
 # message rather than a compose interpolation error.
 x-test-env: &test-env
   PX4_HITL_GZ_PACKAGE: "${PX4_HITL_GZ_PACKAGE:-}"
@@ -80,9 +92,11 @@ x-resources: &resources ../../resources/px4_hitl_gz/gazebo-resources:/gazebo-res
 # no rebuild.
 x-entrypoint: &entrypoint ./entrypoint.sh:/usr/local/bin/px4-hitl-gz-entrypoint:ro
 # One mount per observation mode. The entrypoint runs the one the mode selects;
-# both are mounted so switching modes never needs a compose edit or a rebuild.
+# all three are mounted so switching modes never needs a compose edit or a
+# rebuild.
 x-bridge-check: &bridge-check ./check-gz-double-v-bridge.sh:/usr/local/bin/px4-hitl-gz-check-gz-double-v-bridge:ro
 x-agent-check: &agent-check ./check-mavlink-hub-gz-agent.sh:/usr/local/bin/px4-hitl-gz-check-mavlink-hub-gz-agent:ro
+x-px4-sitl-check: &px4-sitl-check ./check-px4-sitl.sh:/usr/local/bin/px4-hitl-gz-check-px4-sitl:ro
 # The app config and its user plan as one directory, so the copy in the report is
 # complete. It is mounted outside the package (not over <package>/config or
 # <package>/user-plan) so neither the baked package nor a developer's package is
@@ -117,6 +131,13 @@ x-override: &override
     create_host_path: false
 x-x11: &x11 /tmp/.X11-unix:/tmp/.X11-unix:ro
 x-cookie: &cookie ${XAUTHORITY:-$HOME/.Xauthority}:/root/.Xauthority:ro
+# The px4_sitl mode's handover between the two containers: this side publishes
+# the run's report directory and whether the run ended, the px4-sitl container
+# reads it and reports back that PX4 started. A named volume, not the report
+# mount, because the container that reads it may be created first and both sides
+# must agree on one place; nothing in it survives a run - the check clears it
+# first and removes it on the way out.
+x-px4-shared: &px4-shared px4-sitl-shared:/px4-sitl-shared
 
 # Hardware rendering, for `gazebo` and `gazebo-headless`. `gpus: all` is the
 # compose form of `docker run --gpus all` and needs only the NVIDIA container
@@ -166,9 +187,11 @@ services:
       - *entrypoint
       - *bridge-check
       - *agent-check
+      - *px4-sitl-check
       - *config
       - *report
       - *override
+      - *px4-shared
       - *resources
       - *x11
       - *cookie
@@ -188,9 +211,11 @@ services:
       - *entrypoint
       - *bridge-check
       - *agent-check
+      - *px4-sitl-check
       - *config
       - *report
       - *override
+      - *px4-shared
       - *resources
     command: ["--headless"]
 
@@ -208,9 +233,11 @@ services:
       - *entrypoint
       - *bridge-check
       - *agent-check
+      - *px4-sitl-check
       - *config
       - *report
       - *override
+      - *px4-shared
       - *resources
       - *x11
       - *cookie
@@ -228,8 +255,50 @@ services:
       - *entrypoint
       - *bridge-check
       - *agent-check
+      - *px4-sitl-check
       - *config
       - *report
       - *override
+      - *px4-shared
       - *resources
     command: ["--headless"]
+
+  # The px4_sitl mode's autopilot: PX4 SITL, from its own image, on host
+  # networking. Only `PX4_HITL_GZ_TEST_MODE=px4_sitl` uses it; the profile keeps
+  # it out of every other `up`, and naming it explicitly enables the profile, so
+  # `docker compose up -d px4-sitl <gazebo service>` starts the pair.
+  #
+  # Host networking is what makes QGroundControl's link normal: PX4's GCS
+  # instance sends to 127.0.0.1:14550, so a QGC on the host sees the vehicle on
+  # its usual UDP port without a mapping. It is also how PX4 reaches the kit's
+  # socat listener, which the Gazebo services publish on 127.0.0.1:4560.
+  #
+  # It mounts the report directory and the handover volume, but no check script
+  # and no package: its only job is PX4, and the report is written to by both
+  # containers so a run's record is complete.
+  px4-sitl:
+    build:
+      # The PX4 build needs nothing from this repository, so the context is its
+      # own directory: editing the kit never invalidates the PX4 layers, and the
+      # PX4 build never enters the runtime image's layers.
+      context: ./px4-sitl
+      dockerfile: Dockerfile
+    image: px4_hitl_gz-px4-sitl:local
+    profiles: ["px4-sitl"]
+    network_mode: host
+    init: true
+    environment:
+      # The entrypoint refuses any other mode, so a stray `up` of this profile
+      # cannot leave a PX4 running beside a bridge or agent run.
+      PX4_HITL_GZ_TEST_MODE: "${PX4_HITL_GZ_TEST_MODE:-}"
+      PX4_HITL_GZ_SIM_HOST: "127.0.0.1"
+      PX4_HITL_GZ_SIM_PORT: "4560"
+    volumes:
+      - ./px4-sitl/entrypoint.sh:/px4-sitl/entrypoint.sh:ro
+      - ./px4-sitl/startup.sh:/px4-sitl/startup.sh:ro
+      - *report
+      - *px4-shared
+
+volumes:
+  # The px4_sitl handover between the two containers; see x-px4-shared above.
+  px4-sitl-shared:
