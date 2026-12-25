@@ -96,7 +96,9 @@ FROM ubuntu:jammy
 ENV DEBIAN_FRONTEND=noninteractive \
     LIBGL_ALWAYS_SOFTWARE=1
 
-# Gazebo Harmonic from the OSRF apt repository.
+# Gazebo Harmonic from the OSRF apt repository. socat is for px4_sitl: it turns
+# PX4's TCP simulator link into the PTY the hub's serial endpoint opens, and it
+# has to run in this container because a PTY is not shared between containers.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates \
@@ -111,6 +113,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       gz-harmonic \
       libgl1-mesa-dri \
+      socat \
       util-linux \
  && rm -rf /var/lib/apt/lists/*
 

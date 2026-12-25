@@ -1,0 +1,41 @@
+// Test configuration for the px4_hitl_gz test setup's px4_sitl mode (mounted at
+// /px4_hitl_gz-config, run as `$PX4_HITL_GZ_ROOT/mavlink_hub --config
+// /px4_hitl_gz-config/hub-px4-sitl.json`).
+//
+// Identical to hub.json except for the startup plan it applies: the px4_sitl
+// plan carries the serial endpoint on the socat PTY and the heartbeat agent PX4
+// needs, which the agent mode's plan deliberately leaves out. The library lists
+// stay the same, so the run exercises the package's own plugin set.
+{
+  "agent_lib_list": [
+    {
+      "name": "heartbeat_generator",
+      "path": "plugins/libmavlink_hub_heartbeat_generator.so",
+      "sym": "getHeartbeatAgentDefinition"
+    },
+    {
+      "name": "gz_agent",
+      "path": "plugins/libmavlink_hub_gz_agent.so",
+      "sym": "getGzAgentDefinition"
+    },
+    {
+      "name": "presence_monitor",
+      "path": "plugins/libmavlink_hub_presence_monitor.so",
+      "sym": "getPresenceMonitorAgentDefinition"
+    }
+  ],
+  "transport_lib_list": [
+    {
+      "name": "SerialByteTransport",
+      "path": "plugins/libpendarlab-serial_byte_transport.so",
+      "sym": "getSerialByteTransportDefinition"
+    },
+    {
+      "name": "UdpByteTransport",
+      "path": "plugins/libpendarlab-udp_byte_transport.so",
+      "sym": "getUdpByteTransportDefinition"
+    }
+  ],
+  "path_to_startup_user_plan": "/px4_hitl_gz-config/user-plan-px4-sitl.json",
+  "apply_user_plan_on_startup": true
+}
