@@ -1,0 +1,63 @@
+// Startup plan for the px4_hitl_gz test setup's hitl mode: one serial endpoint on
+// the real autopilot's USB device and one gz_agent on the kit's demo world.
+//
+// What differs from the px4_sitl mode's plan and why:
+//
+//   - the endpoint is SerialByteTransport on the host's USB serial device
+//     (/dev/ttyACM0 by default) instead of a socat PTY, because the far end is
+//     the flight controller rather than a PX4 SITL process. docker-compose.hitl.yml
+//     maps the host device (PX4_HITL_GZ_DEVICE) to the same path inside the
+//     container, so this path must name the device the tester mapped;
+//   - baud_rate is 921600, the starting value for a USB CDC ACM link. It has no
+//     meaning over USB CDC - PX4 treats /dev/ttyACM* as a fast link - but the
+//     transport requires it, and a real UART would need it to match the board;
+//   - there is deliberately no heartbeat_generator. PX4 needs HEARTBEAT to
+//     recognise a MAVLink device, so the px4_sitl plan carries one, but the
+//     requested hitl plan is one serial endpoint and one gz_agent. Whether the
+//     real autopilot needs a heartbeat agent is an open question recorded for
+//     review, not something this plan adds silently.
+//
+//   - the gz_agent reads the world's magnetometer as gauss, not tesla, exactly as
+//     the px4_sitl plan does. The demo world's magnetometer publishes ~0.48 in a
+//     `magnetic_field`/`field_tesla` message, which is the field's strength in
+//     gauss; PX4's own gz bridge reads it the same way ("publishes in units of
+//     gauss", GZBridge.cpp). With the agent's `tesla` default the hub would
+//     multiply by 1e4 and PX4's EKF2 would report strong magnetic interference,
+//     which blocks arming. This is carried over from the px4_sitl run because the
+//     same PX4 reads the same world; it is unverified on hardware and recorded as
+//     such.
+//
+// Everything else is the same as the other hub plans: the same vehicle
+// (x500_gimbal), the same world (default), the same gz_agent topics and the same
+// 250 Hz send rate. The plan is the only place agents are instantiated, so the
+// hub config's library list carries heartbeat_generator and presence_monitor even
+// though this plan starts only the gz_agent.
+{
+  "policy": "best_effort",
+  "endpoint_list": [
+    {
+      "name": "px4_serial",
+      "type": "SerialByteTransport",
+      "config": {
+        "device_path": "/dev/ttyACM0",
+        "baud_rate": "921600"
+      },
+      "connect_on_create": true
+    }
+  ],
+  "agent_list": [
+    {
+      "name": "gz_bridge",
+      "type": "gz_agent",
+      "config": {
+        "vehicle_name": "x500_gimbal",
+        "world_name": "default",
+        "mavlink_endpoint_name": "px4_serial",
+        "use_topic_generator": "true",
+        "send_freq": "250",
+        "gz_magnetometer_unit": "gauss"
+      },
+      "start_on_create": true
+    }
+  ]
+}

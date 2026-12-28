@@ -26,15 +26,24 @@
 # dials and the handover volume, not through compose ordering. QGroundControl
 # then connects to PX4 on UDP 14550.
 #
+# `hitl` is the only mode that adds a second compose file,
+# `docker-compose.hitl.yml`, and it adds it with `-f` for every compose command
+# this script runs, so the host's USB serial device is mapped into that run and
+# never into another mode. The device has to be plugged in beforehand: the setup
+# does not support hotplug, and the pre-flight check below names it before
+# compose starts anything.
+#
 # Usage: ./start-test.sh [--help]
 #
 # Environment (all optional):
 #   PX4_HITL_GZ_OUTPUT     host report directory, must already exist
 #                          (default: $HOME/px4-hitl-gz/reports)
-#   PX4_HITL_GZ_TEST_MODE  bridge | agent | px4_sitl (default: agent)
+#   PX4_HITL_GZ_TEST_MODE  bridge | agent | px4_sitl | hitl (default: agent)
 #   PX4_HITL_GZ_SERVICE    gazebo | gazebo-headless | gazebo-gui-no-gpu |
 #                          gazebo-headless-no-gpu
 #                          (default: gazebo-headless-no-gpu)
+#   PX4_HITL_GZ_CONFIG     config directory the run mounts (default: ./config)
+#   PX4_HITL_GZ_DEVICE     hitl only: host serial device (default /dev/ttyACM0)
 #   PX4_HITL_GZ_PACKAGE    optional local runtime package; passed through
 #
 # Examples:
@@ -61,15 +70,26 @@ with working keyboard and mouse.
 Environment (all optional):
   PX4_HITL_GZ_OUTPUT     host report directory; must already exist
                          (default: $HOME/px4-hitl-gz/reports)
-  PX4_HITL_GZ_TEST_MODE  bridge | agent | px4_sitl (default: agent)
+  PX4_HITL_GZ_TEST_MODE  bridge | agent | px4_sitl | hitl (default: agent)
   PX4_HITL_GZ_SERVICE    gazebo | gazebo-headless | gazebo-gui-no-gpu |
                          gazebo-headless-no-gpu
                          (default: gazebo-headless-no-gpu)
+  PX4_HITL_GZ_CONFIG     config directory the run mounts; must supply the
+                         selected mode's hub and plan files
+                         (default: the kit's config/)
+  PX4_HITL_GZ_DEVICE     hitl only: the host's serial device, mapped at the
+                         same path inside the container
+                         (default: /dev/ttyACM0)
   PX4_HITL_GZ_PACKAGE    optional local runtime package; passed through
 
 `px4_sitl` also starts the px4-sitl service (PX4 SITL); QGroundControl connects
 to PX4 on UDP 14550 and the hub's report is still the TUI. The first px4_sitl
 run builds the PX4 image, which takes minutes.
+
+`hitl` runs the packaged hub against the real autopilot on the USB serial device.
+The device must be plugged in before the run; there is no hotplug support. It is
+the only mode that adds docker-compose.hitl.yml, so the device mapping never
+leaks into the other modes.
 
 It runs `docker compose --profile '*' down` first, so it stops a previous run of
 this project - including a px4_sitl run's PX4 container, which a plain `down`
@@ -80,6 +100,8 @@ alive.
 Examples:
   ./start-test.sh
   PX4_HITL_GZ_OUTPUT=~/runs PX4_HITL_GZ_SERVICE=gazebo ./start-test.sh
+  PX4_HITL_GZ_TEST_MODE=hitl PX4_HITL_GZ_SERVICE=gazebo ./start-test.sh
+  PX4_HITL_GZ_TEST_MODE=hitl PX4_HITL_GZ_CONFIG=/path/to/my-config ./start-test.sh
 EOF
 }
 
@@ -107,9 +129,9 @@ mode=${PX4_HITL_GZ_TEST_MODE:-agent}
 service=${PX4_HITL_GZ_SERVICE:-gazebo-headless-no-gpu}
 
 case "$mode" in
-  bridge|agent|px4_sitl) ;;
+  bridge|agent|px4_sitl|hitl) ;;
   *)
-    printf '%s: PX4_HITL_GZ_TEST_MODE is %s; it must be one of: bridge agent px4_sitl\n' \
+    printf '%s: PX4_HITL_GZ_TEST_MODE is %s; it must be one of: bridge agent px4_sitl hitl\n' \
       "$0" "${mode:-unset}" >&2
     exit 2 ;;
 esac
@@ -126,21 +148,66 @@ esac
 output=$(CDPATH='' cd -- "$output" && pwd) \
   || die "cannot resolve PX4_HITL_GZ_OUTPUT: $output"
 
+# The config directory compose mounts. Resolved like the report directory, for
+# the same reason: a relative value means the caller's directory, not this
+# script's. Checked here because a missing bind source is silently created as an
+# empty root-owned directory, which would turn a typo into a run with no config.
+config=${PX4_HITL_GZ_CONFIG:-$here/config}
+[ -d "$config" ] \
+  || die "PX4_HITL_GZ_CONFIG is not a directory: $config"
+config=$(CDPATH='' cd -- "$config" && pwd) \
+  || die "cannot resolve PX4_HITL_GZ_CONFIG: $config"
+# The hitl mode reads exactly these two; the other modes' files are their own
+# checks' business, so only the selected mode's files are required here.
+if [ "$mode" = hitl ]; then
+  for file in hub-hitl.json user-plan-hitl.json; do
+    [ -f "$config/$file" ] \
+      || die "$config has no $file: the hitl mode's config directory must supply it (see README.md)"
+  done
+fi
+
+# The device is the one thing the image cannot supply, and the setup has no
+# hotplug. Docker does not create a missing node, so without this the run would
+# fail in compose with a message about the override file; naming it here says
+# what to plug in. The host path becomes the same path inside the container
+# (docker-compose.hitl.yml), so the plan names it unchanged.
+if [ "$mode" = hitl ]; then
+  device=${PX4_HITL_GZ_DEVICE:-/dev/ttyACM0}
+  [ -c "$device" ] \
+    || die "no serial device at PX4_HITL_GZ_DEVICE ($device): plug the autopilot in before the run; this setup does not support hotplug"
+fi
+
 # The report path is absolute now, so a relative PX4_HITL_GZ_OUTPUT means the
-# caller's directory, not this script's. Export the two variables compose
+# caller's directory, not this script's. Export the variables compose
 # interpolates; PX4_HITL_GZ_SERVICE is only this script's argument.
 export PX4_HITL_GZ_OUTPUT="$output"
 export PX4_HITL_GZ_TEST_MODE="$mode"
+export PX4_HITL_GZ_CONFIG="$config"
 
 cd "$here"
 
+# The device mapping is a second compose file, added for hitl only: a device on
+# the shared service anchor would make bridge, agent and px4_sitl fail on a
+# machine without a board. Every compose call below uses the same file set, so
+# `up`, `ps` and `down` all describe the same run; `up` is the one that needs the
+# device, but a manual command needs the same `-f` pair to match it (see
+# README.md).
+compose_files="-f docker-compose.yml"
+[ "$mode" = hitl ] && compose_files="$compose_files -f docker-compose.hitl.yml"
+
 printf '%s: mode %s, service %s, report directory %s\n' \
   "$0" "$mode" "$service" "$output"
+if [ "$mode" = hitl ]; then
+  printf '%s: serial device %s (mapped at the same path in the container)\n' \
+    "$0" "${device:-/dev/ttyACM0}"
+fi
+printf '%s: config directory %s\n' "$0" "$config"
 printf '%s: stopping any previous run of this project\n' "$0"
 # `--profile '*'` is required, not decoration: compose v5 `down` without it only
 # considers the default profile, so the px4-sitl service and its volume would
 # survive a Ctrl-C'd previous px4_sitl run and the network would fail to remove.
-docker compose --profile '*' down
+# shellcheck disable=SC2086
+docker compose --profile '*' $compose_files down
 
 # The PX4 container belongs to px4_sitl only: it is named explicitly, so compose
 # enables its profile for this command and never for another mode. Both start in
@@ -150,9 +217,10 @@ services=$service
 
 printf '%s: starting %s\n' "$0" "$services"
 # shellcheck disable=SC2086
-docker compose up -d $services
+docker compose $compose_files up -d $services
 
-id=$(docker compose ps -q "$service")
+# shellcheck disable=SC2086
+id=$(docker compose $compose_files ps -q "$service")
 [ -n "$id" ] \
   || die "the $service container is not running; check 'docker compose logs $service' (a missing display or GPU is the usual reason)"
 
@@ -170,6 +238,7 @@ fi
 # stopped container - and any other of this project - so the next run starts
 # from nothing.
 printf '%s: stopping the remaining containers of this project\n' "$0"
-docker compose --profile '*' down
+# shellcheck disable=SC2086
+docker compose --profile '*' $compose_files down
 printf '%s: run ended (container status %s)\n' "$0" "$status"
 exit "$status"

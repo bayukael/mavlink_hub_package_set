@@ -45,6 +45,7 @@ override_pkg=/px4_hitl_gz-override
 bridge_script=/usr/local/bin/px4-hitl-gz-check-gz-double-v-bridge
 agent_script=/usr/local/bin/px4-hitl-gz-check-mavlink-hub-gz-agent
 px4_sitl_script=/usr/local/bin/px4-hitl-gz-check-px4-sitl
+hitl_script=/usr/local/bin/px4-hitl-gz-check-hitl
 
 # The identity is fixed. The sensor topics are the ones mavlink_hub_gz_agent
 # derives from world and vehicle, so they are part of the fixture's contract, and
@@ -86,6 +87,9 @@ Environment:
                            px4_sitl  the packaged hub with a gz_agent, plus PX4
                                      SITL over a socat PTY (started by the
                                      px4-sitl service). Runs until Ctrl-C.
+                           hitl      the packaged hub with a gz_agent, plus the
+                                     real autopilot on the host's USB serial
+                                     device. Runs until Ctrl-C.
   PX4_HITL_GZ_PACKAGE    optional. A locally built px4_hitl_gz runtime package
                          to run instead of the one baked at /px4_hitl_gz. It is
                          mounted at /px4_hitl_gz-override.
@@ -196,13 +200,14 @@ done
 # not leave a half-made report directory, and must not start a world.
 mode=${PX4_HITL_GZ_TEST_MODE:-}
 case "$mode" in
-  bridge|agent|px4_sitl) ;;
+  bridge|agent|px4_sitl|hitl) ;;
   *)
-    printf '%s: PX4_HITL_GZ_TEST_MODE is %s; it must be one of: bridge agent px4_sitl\n' \
+    printf '%s: PX4_HITL_GZ_TEST_MODE is %s; it must be one of: bridge agent px4_sitl hitl\n' \
       "$0" "${mode:-unset}" >&2
     printf '  bridge    the demo model and its actuator converter only; runs and exits\n' >&2
     printf '  agent     the packaged hub with a gz_agent, plus FakeAutopilot; runs until Ctrl-C\n' >&2
     printf '  px4_sitl  the packaged hub with a gz_agent, plus PX4 SITL over a socat PTY; runs until Ctrl-C\n' >&2
+    printf '  hitl      the packaged hub with a gz_agent, plus the real autopilot on USB serial; runs until Ctrl-C\n' >&2
     printf 'See "How to run" in README.md.\n' >&2
     exit 2 ;;
 esac
@@ -319,6 +324,7 @@ printf '%s: world %s is up; the five topics publish\n' "$0" "$world"
 script=$bridge_script
 [ "$mode" = agent ] && script=$agent_script
 [ "$mode" = px4_sitl ] && script=$px4_sitl_script
+[ "$mode" = hitl ] && script=$hitl_script
 [ -f "$script" ] || die "the $mode check is not mounted at $script"
 
 script_pid_status=0
