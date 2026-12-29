@@ -1,0 +1,37 @@
+# hitl-only part of the px4_hitl_gz test setup: the host's USB serial device.
+#
+# It is a second compose file, not a device on the shared anchor, because a
+# static `devices:` entry on `x-gazebo` would make `bridge`, `agent` and
+# `px4_sitl` fail on a machine with no autopilot plugged in - Docker refuses to
+# create a container whose device source does not exist. `start-test.sh` adds
+# this file with `-f` for `PX4_HITL_GZ_TEST_MODE=hitl` only, and uses the same
+# file set for `down`, `up` and `ps`, so the device never leaks into another mode.
+#
+# The mapping is the narrowest that works: one device node, no `/dev` mount and
+# no privileged container. The node keeps its host path inside the container, so
+# the plan's device_path names the same path the tester sees on the host (the
+# default /dev/ttyACM0; PX4_HITL_GZ_DEVICE selects another one).
+#
+# The container runs as root, so the usual udev group on the host (dialout) does
+# not have to exist inside it. A node the host makes root-only is still openable
+# by root in the container; a node the host's udev hides behind a group the host
+# user is not in only matters when running the kit without root, which this kit
+# does not do. See "hitl" in README.md.
+#
+# The device is not created for you. Docker does not synthesize a missing node,
+# so an unplugged autopilot fails container creation here, before the entrypoint
+# starts; the check script and the starter also name it explicitly.
+
+x-hitl-device: &hitl-device
+  devices:
+    - "${PX4_HITL_GZ_DEVICE:-/dev/ttyACM0}:${PX4_HITL_GZ_DEVICE:-/dev/ttyACM0}"
+
+services:
+  gazebo:
+    <<: *hitl-device
+  gazebo-headless:
+    <<: *hitl-device
+  gazebo-gui-no-gpu:
+    <<: *hitl-device
+  gazebo-headless-no-gpu:
+    <<: *hitl-device

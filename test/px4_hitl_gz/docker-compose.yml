@@ -1,16 +1,17 @@
-# The px4_hitl_gz test setup, in four run modes and three observation modes.
+# The px4_hitl_gz test setup, in four run modes and four observation modes.
 #
 # One command and two variables select everything:
 #
 #   export PX4_HITL_GZ_OUTPUT=~/px4-hitl-gz/reports   # required, must exist
-#   export PX4_HITL_GZ_TEST_MODE=bridge               # required: bridge | agent | px4_sitl
+#   export PX4_HITL_GZ_TEST_MODE=bridge               # required: bridge | agent | px4_sitl | hitl
 #   docker compose up gazebo-headless-no-gpu          # or one of the four services
 #
 # `PX4_HITL_GZ_TEST_MODE` chooses what is observed, not how the simulation is
 # rendered: `bridge` drives the converter and exits, `agent` runs the packaged
-# hub with FakeAutopilot until Ctrl-C, and `px4_sitl` runs the packaged hub with
-# PX4 SITL as the autopilot until Ctrl-C. The service keeps choosing the GUI/GPU
-# combination:
+# hub with FakeAutopilot until Ctrl-C, `px4_sitl` runs the packaged hub with PX4
+# SITL as the autopilot until Ctrl-C, and `hitl` runs the packaged hub with a real
+# autopilot on a USB serial device until Ctrl-C. The service keeps choosing the
+# GUI/GPU combination:
 #
 #   gazebo                    GUI + GPU           (the default, unnamed `up`)
 #   gazebo-headless           no GUI + GPU
@@ -24,7 +25,10 @@
 #
 # `px4_sitl` is the only mode with a second container: the `px4-sitl` service
 # runs PX4 and nothing else, on host networking, and is started beside the
-# Gazebo service. See "The three modes" in README.md.
+# Gazebo service. `hitl` is the only mode that needs the host's USB serial
+# device, so it is the only mode that adds docker-compose.hitl.yml with `-f`
+# (through start-test.sh), and the device never leaks into the other modes.
+# See "The four modes" in README.md.
 #
 # `headless` here means "no window", not "no rendering": the camera sensor still
 # needs an offscreen context, so `gazebo-headless` renders on the GPU and
@@ -44,7 +48,7 @@
 #
 # The image is built from the repository root and carries the bundle's runtime
 # package and FakeAutopilot. What is mounted is what should stay editable without
-# a rebuild: the entrypoint and the three check scripts, the demo world's
+# a rebuild: the entrypoint and the four check scripts, the demo world's
 # resources and the config fixture. All of them are read-only. The report
 # directory is the only writable mount.
 
@@ -92,16 +96,21 @@ x-resources: &resources ../../resources/px4_hitl_gz/gazebo-resources:/gazebo-res
 # no rebuild.
 x-entrypoint: &entrypoint ./entrypoint.sh:/usr/local/bin/px4-hitl-gz-entrypoint:ro
 # One mount per observation mode. The entrypoint runs the one the mode selects;
-# all three are mounted so switching modes never needs a compose edit or a
+# all four are mounted so switching modes never needs a compose edit or a
 # rebuild.
 x-bridge-check: &bridge-check ./check-gz-double-v-bridge.sh:/usr/local/bin/px4-hitl-gz-check-gz-double-v-bridge:ro
 x-agent-check: &agent-check ./check-mavlink-hub-gz-agent.sh:/usr/local/bin/px4-hitl-gz-check-mavlink-hub-gz-agent:ro
 x-px4-sitl-check: &px4-sitl-check ./check-px4-sitl.sh:/usr/local/bin/px4-hitl-gz-check-px4-sitl:ro
-# The app config and its user plan as one directory, so the copy in the report is
-# complete. It is mounted outside the package (not over <package>/config or
+x-hitl-check: &hitl-check ./check-hitl.sh:/usr/local/bin/px4-hitl-gz-check-hitl:ro
+# The app config and its user plans as one directory, so the copy in the report
+# is complete. It is mounted outside the package (not over <package>/config or
 # <package>/user-plan) so neither the baked package nor a developer's package is
-# modified.
-x-config: &config ./config:/px4_hitl_gz-config:ro
+# modified. `PX4_HITL_GZ_CONFIG` selects the source directory - a tester's
+# machine-specific config without editing the kit - and unset it is the kit's own
+# config/. A relative value is relative to this file, so start-test.sh resolves it
+# to an absolute path before it cd's here; the report's config/ copy is whatever
+# this mount supplied, whichever directory that was.
+x-config: &config ${PX4_HITL_GZ_CONFIG:-./config}:/px4_hitl_gz-config:ro
 # Where the run's report lands. Long syntax because `create_host_path: false`
 # only exists there: with the short syntax a missing host directory would be
 # created, owned by root, which is exactly the failure this setup must not have.
@@ -188,6 +197,7 @@ services:
       - *bridge-check
       - *agent-check
       - *px4-sitl-check
+      - *hitl-check
       - *config
       - *report
       - *override
@@ -212,6 +222,7 @@ services:
       - *bridge-check
       - *agent-check
       - *px4-sitl-check
+      - *hitl-check
       - *config
       - *report
       - *override
@@ -234,6 +245,7 @@ services:
       - *bridge-check
       - *agent-check
       - *px4-sitl-check
+      - *hitl-check
       - *config
       - *report
       - *override
@@ -256,6 +268,7 @@ services:
       - *bridge-check
       - *agent-check
       - *px4-sitl-check
+      - *hitl-check
       - *config
       - *report
       - *override

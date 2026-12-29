@@ -2,7 +2,7 @@
 
 This `test/px4_hitl_gz/` folder holds the **observation setup** for the Gazebo
 half of the `px4_hitl_gz` bundle: a container that builds and runs the bundle's
-runtime package with the shipped demo world, plus the three ways of looking at
+runtime package with the shipped demo world, plus the four ways of looking at
 what that package does. It is not part of the runtime package and it changes
 nothing that the package installs.
 
@@ -26,7 +26,9 @@ The model's actuator converter, `gz_double_v_bridge`, and the hub with its
 and FakeAutopilot, so a clean clone is enough: no host package, no host
 FakeAutopilot and no host toolchain are needed for the default path. The
 `px4_sitl` mode additionally needs PX4 SITL, which its own image builds from the
-upstream tag; see [Building PX4 SITL](#building-px4-sitl).
+upstream tag; see [Building PX4 SITL](#building-px4-sitl). The `hitl` mode
+additionally needs a real autopilot on a USB serial link; see
+[`hitl`](#hitl).
 
 ## Layout
 
@@ -38,28 +40,34 @@ test/px4_hitl_gz/
 ├── check-gz-double-v-bridge.sh      # bridge mode: the model and its converter, both actuator paths
 ├── check-mavlink-hub-gz-agent.sh    # agent mode: the packaged hub + gz_agent + FakeAutopilot
 ├── check-px4-sitl.sh                # px4_sitl mode: the packaged hub + gz_agent + PX4 over a socat PTY
+├── check-hitl.sh                    # hitl mode: the packaged hub + gz_agent + the real autopilot on USB
 ├── start-test.sh                    # host starter: up -d, then attach for the TUI
 ├── config/
 │   ├── hub.json                     # app config (same library lists as the package's udp config)
 │   ├── user-plan.json               # one UDP endpoint + one gz_agent
 │   ├── hub-px4-sitl.json            # the same app config, pointing at the plan below
-│   └── user-plan-px4-sitl.json      # one serial endpoint on the socat PTY + heartbeat + gz_agent
+│   ├── user-plan-px4-sitl.json      # one serial endpoint on the socat PTY + heartbeat + gz_agent
+│   ├── hub-hitl.json                # the same app config, pointing at the plan below
+│   └── user-plan-hitl.json          # one serial endpoint on the USB device + heartbeat (SYS_ID 203) + gz_agent
 ├── override-placeholder/README      # inert mount source when PX4_HITL_GZ_PACKAGE is unset
 ├── px4-sitl/                        # PX4 SITL: its own image, its entrypoint and its startup script
 │   ├── Dockerfile                   # builds px4_sitl_default from the v1.16.2 tag
 │   ├── entrypoint.sh                # waits for the kit's socket, runs PX4, records its identity
 │   └── startup.sh                   # PX4's own rcS, then a full parameter dump into the report
-├── docker-compose.yml               # four rendering services, three observation modes, the px4-sitl service
+├── docker-compose.yml               # four rendering services, four observation modes, the px4-sitl service
+├── docker-compose.hitl.yml          # hitl only: the host's USB serial device
 └── fake-autopilot/                  # the MAVLink HIL test double (a separate CMake project)
 ```
 
-The entrypoint and the three check scripts are mounted into the container at run
+The entrypoint and the four check scripts are mounted into the container at run
 time, never copied into the image, so editing them needs no rebuild. The same is
 true of `config/` and the resource tree. All of those mounts are read-only; the
 report directory is the only writable mount. `start-test.sh` is the exception: it
 runs on the host and calls compose, so it is not mounted into the container. The
 two files in `px4-sitl/` are mounted the same way, so editing PX4's start-up or
-entrypoint needs no rebuild of the PX4 image either.
+entrypoint needs no rebuild of the PX4 image either. `docker-compose.hitl.yml` is
+a host-side compose file like `start-test.sh`: it is added with `-f` for the
+`hitl` mode and never enters a container.
 
 ## Requirements
 
@@ -77,14 +85,23 @@ entrypoint needs no rebuild of the PX4 image either.
   container's X cookie. See [GUI](#gui).
 - Nothing beyond Docker for `gazebo-headless-no-gpu`, which renders on software
   OpenGL. That is the service the verification runs use.
-- No autopilot, no PX4, no QGC and no hardware: FakeAutopilot stands in for the
-  autopilot and the hub is part of the run. Nothing has to be built or installed
-  on the host.
+- No autopilot, no PX4, no QGC and no hardware for `bridge` and `agent`:
+  FakeAutopilot stands in for the autopilot and the hub is part of the run.
+  Everything else is built and installed inside Docker; nothing has to be built
+  or installed on the host.
 - For `px4_sitl` only: the PX4 image is built once (inside Docker, from the
   upstream tag), and a QGroundControl is the instrument the tester connects. QGC
   runs on the host in the verification runs; the kit never carries a QGC binary
   or a path to one. The mode needs host networking for its PX4 container, so it
   is Linux-only like the rest of the kit.
+- For `hitl` only: a PX4 autopilot on a USB serial link, plugged in **before** the
+  run. The device is the one thing the image cannot supply: `docker-compose.hitl.yml`
+  maps it into the container, and there is no hotplug support. The default is
+  `/dev/ttyACM0`; see [`hitl`](#hitl) for the mapping, the device override and the
+  host permission requirement. The autopilot also has to be built and configured
+  for HITL (a firmware with `pwm_out_sim`, and `SYS_HITL` set to 1); that is the
+  board's side and the [`hitl`](#hitl) section says what it needs. No host
+  toolchain is needed.
 
 ## Build
 
@@ -169,19 +186,24 @@ mkdir -p ~/px4-hitl-gz/reports          # the report directory must exist
 ./start-test.sh
 ```
 
-The three variables are optional and can be set on the command line:
+The variables are optional and can be set on the command line:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PX4_HITL_GZ_OUTPUT` | `$HOME/px4-hitl-gz/reports` | host report directory; must already exist |
-| `PX4_HITL_GZ_TEST_MODE` | `agent` | `bridge`, `agent` or `px4_sitl` |
+| `PX4_HITL_GZ_TEST_MODE` | `agent` | `bridge`, `agent`, `px4_sitl` or `hitl` |
 | `PX4_HITL_GZ_SERVICE` | `gazebo-headless-no-gpu` | one of the four services below |
+| `PX4_HITL_GZ_CONFIG` | the kit's `config/` | config directory to mount; must carry the selected mode's files |
+| `PX4_HITL_GZ_DEVICE` | `/dev/ttyACM0` | `hitl` only: the host's serial device |
 
 ```sh
 PX4_HITL_GZ_OUTPUT=~/runs PX4_HITL_GZ_TEST_MODE=bridge \
   PX4_HITL_GZ_SERVICE=gazebo-headless ./start-test.sh
 
 PX4_HITL_GZ_TEST_MODE=px4_sitl ./start-test.sh   # PX4 SITL + QGC on UDP 14550
+
+PX4_HITL_GZ_OUTPUT=~/runs PX4_HITL_GZ_TEST_MODE=hitl \
+  PX4_HITL_GZ_SERVICE=gazebo ./start-test.sh     # real autopilot on /dev/ttyACM0
 ```
 
 `PX4_HITL_GZ_OUTPUT` is a host directory the run may write into; it has to exist
@@ -191,6 +213,20 @@ is an error, not something the run creates: the compose mount uses
 `create_host_path: false` so a missing directory can never appear owned by root,
 and the script refuses it before starting anything. A relative path means the
 directory you call the script from, not the kit directory.
+
+`PX4_HITL_GZ_CONFIG` names the directory mounted at `/px4_hitl_gz-config`, for
+every mode. Unset, that is the kit's own `config/`; set, it replaces the mount
+source, and it must carry the files of whichever mode runs - for `hitl`,
+`hub-hitl.json` and `user-plan-hitl.json`. The starter resolves and checks it
+before compose starts, because a missing bind source is silently created as an
+empty root-owned directory, and the run report's `config/` copy is exactly what
+the mount supplied. See [`hitl`](#hitl) for the machine-specific-config recipe.
+
+`PX4_HITL_GZ_DEVICE` names the host's serial device for `hitl` only; it is
+mapped at the same path inside the container, so the plan's `device_path` names
+it unchanged. It is the one variable with no GPU, display or network meaning:
+`hitl` is a mode, not a rendering choice, and it runs on any of the four
+services.
 
 `PX4_HITL_GZ_TEST_MODE` chooses **what is observed**. `PX4_HITL_GZ_SERVICE`
 chooses **how the simulation is rendered**; the two are orthogonal:
@@ -244,10 +280,10 @@ invocation must set it; unset or unknown, the entrypoint prints the valid values
 starts no Gazebo and exits non-zero:
 
 ```text
-px4-hitl-gz-entrypoint: PX4_HITL_GZ_TEST_MODE is unset; it must be one of: bridge agent px4_sitl
+px4-hitl-gz-entrypoint: PX4_HITL_GZ_TEST_MODE is unset; it must be one of: bridge agent px4_sitl hitl
 ```
 
-The three modes are described in [The three modes](#the-three-modes).
+The four modes are described in [The four modes](#the-four-modes).
 
 ### GUI
 
@@ -336,13 +372,14 @@ Gazebo at another world or another copy of the models. The package's own
 `gz-env.sh` is never sourced for the same reason: it would put the package's
 `share/gazebo-resources` first and every mode would run a different SDF.
 
-## The three modes
+## The four modes
 
 `gz_double_v_bridge` and `mavlink_hub_gz_agent` can fail independently, so the
 setup observes them independently; `px4_sitl` observes the same hub with a real
 autopilot stack on the far side, which is the one thing FakeAutopilot cannot
-stand in for. All three share the same world, the same service selection and the
-same report convention.
+stand in for, and `hitl` observes the same hub with the real board, which is the
+one thing PX4 SITL cannot stand in for. All four share the same world, the same
+service selection and the same report convention.
 
 ### `bridge`
 
@@ -501,6 +538,160 @@ where that shows, and it is recorded rather than treated as a hub verdict. The
 first seconds are a transient on both sides: PX4's boot, the estimator's
 alignment and the hub's plugin load. They are observed, not judged.
 
+### `hitl`
+
+Observes **the packaged hub with a `gz_agent` and a heartbeat agent, with the real
+autopilot as the far end** of the MAVLink link. It is `px4_sitl` with the
+simulated autopilot replaced by the board the tester plugged in: the same world,
+the same package, the same report directory, the same topic loggers and the same
+report template, extended with the device and link facts. It is the setup side of
+the L2 real-Pixhawk rung in `artifacts/MHS-22-px4-hitl-gz-test-path.md`; judging
+that run is not this mode's job.
+
+- **Runs:** Gazebo (the entrypoint), then `check-hitl.sh`. The check reads the
+  device and baud rate from the plan (`config/user-plan-hitl.json`), refuses a
+  missing or unopenable node, writes `observations.txt` and `device-link.txt`,
+  starts one `gz topic -f` logger per observed topic, one bounded
+  `gz topic -e -n 1` sample of the hub's actuator output, and then the hub in the
+  foreground with `config/hub-hitl.json`. The serial endpoint opens the USB
+  device; the plan's `heartbeat_generator` sends a 1 Hz HEARTBEAT with MAVLink
+  SYS_ID 203 on the same endpoint, so the autopilot recognises the hub as a
+  MAVLink device before it is asked to trust the HIL streams; the `gz_agent`
+  publishes `HIL_SENSOR`/`HIL_GPS` and converts the autopilot's
+  `HIL_ACTUATOR_CONTROLS` into `Double_V`.
+- **Ends:** when the tester stops it with Ctrl-C. The check forwards the signal to
+  the hub, stops its loggers, and `start-test.sh` removes the container.
+- **Reports:** `observations.txt` (the hub template plus the device and link
+  facts), `device-link.txt`, one `gz-topic-<name>.log` per topic, and
+  `raw-actuators-sample.txt`. See [The report](#the-report).
+- **Exit:** the check exits 0 for a run that produced its evidence, including one
+  ended by Ctrl-C, and non-zero only for a mechanical failure (no report
+  directory, no package, no config or plan, no serial device, a bad argument). A
+  signal delivered to the container itself (`docker stop`, `docker kill -s INT`)
+  ends it with 130/143 after the same teardown: that is the stop, not a verdict.
+  An autopilot that does not stream actuator controls, does not arm, or is not
+  the expected board is an observation to transcribe, not a failure of this run.
+
+**The device.** The host's USB serial device is the one thing the image cannot
+supply, so `start-test.sh` adds `docker-compose.hitl.yml` with `-f` for this mode
+only; a static device on the shared service anchor would make `bridge`, `agent`
+and `px4_sitl` fail on a machine with no autopilot plugged in. The mapping is one
+node, with no `/dev` mount and no privileged container:
+
+```yaml
+services:
+  gazebo-headless-no-gpu:
+    devices:
+      - "/dev/ttyACM0:/dev/ttyACM0"
+```
+
+`PX4_HITL_GZ_DEVICE` selects the host device, and the node keeps the same path
+inside the container, so the plan's `device_path` names it unchanged. The default
+is `/dev/ttyACM0`; `config/user-plan-hitl.json` starts there with `baud_rate`
+`921600`. **Both are starting values, expected to be refined during review**: USB
+CDC ACM ignores the baud rate over the wire (PX4 treats `/dev/ttyACM*` as a fast
+link), while a real UART would need it to match the board. The container runs as
+root, so the host's `dialout` group does not have to exist inside it and a
+root-owned node is still openable; nothing broader than the one node is granted.
+
+**Plugged in before the run; no hotplug.** Docker does not create a missing node,
+the starter names it before compose starts, and the check refuses a missing or
+unopenable device. A device that appears late or disappears mid-run is recorded,
+not waited for or recovered. A different device needs both halves changed: set
+`PX4_HITL_GZ_DEVICE` for the mapping and point the plan's `device_path` at the
+same path, which means a copy of `config/` selected with `PX4_HITL_GZ_CONFIG`
+(see below) rather than an edit to the kit.
+
+**The autopilot must be built and configured for HITL.** This is the board side,
+the one prerequisite the kit cannot check for you, and the first thing to look at
+when `rx_mav` and `tx_gz` stay at 0 while the Gazebo side looks healthy:
+
+- **`SYS_HITL` = 1 ("HITL Enabled").** With that parameter off, PX4 does not run
+  its HITL path: it ignores the hub's `HIL_SENSOR`/`HIL_GPS` and never streams
+  `HIL_ACTUATOR_CONTROLS`, whatever the firmware contains. Set it from the
+  tester's parameter editor (QGroundControl's parameter page) before the run.
+- **A firmware that builds the `pwm_out_sim` module
+  (`CONFIG_MODULES_SIMULATION_PWM_OUT_SIM=y`).** Stock PX4 `v1.16.2` does not
+  build it for the FMU-v6X: `boards/px4/fmu-v6x/default.px4board` has
+  `CONFIG_DRIVERS_PWM_OUT=y` but no `pwm_out_sim`, and the module's Kconfig
+  defaults to `n`. Without the module there is no actuator output to send, so
+  the loop cannot close. A working board was built from a `hitl.px4board` placed
+  beside `default.px4board` in `boards/px4/fmu-v6x/` - a copy of it with that one
+  line added - and, with `SYS_HITL` set to 1, the demo closed the loop and flew.
+
+Both are board and firmware facts, not kit settings: the kit records them (the
+report's `rx_mav`/`tx_gz` and `device-link.txt`) and changes neither.
+
+**The config directory.** `PX4_HITL_GZ_CONFIG` selects the directory mounted at
+`/px4_hitl_gz-config`. The kit's own `config/` is used when it is unset; set, the
+named directory must supply the selected mode's files - for `hitl`,
+`hub-hitl.json` and `user-plan-hitl.json`, and the hub config must name its plan
+inside the mount (`/px4_hitl_gz-config/user-plan-hitl.json`). The run report's
+`config/` copy is exactly the directory that was used, so a machine-specific
+config (another device, another airframe) runs without editing the kit:
+
+```sh
+cp -r test/px4_hitl_gz/config ~/my-px4-hitl-gz-config
+$EDITOR ~/my-px4-hitl-gz-config/user-plan-hitl.json    # device_path, airframe
+PX4_HITL_GZ_TEST_MODE=hitl PX4_HITL_GZ_CONFIG=~/my-px4-hitl-gz-config \
+  ./start-test.sh
+```
+
+**What the plan adds and leaves out.** Three things are recorded here rather
+than left implicit:
+
+- **A `heartbeat_generator` at 1 Hz with MAVLink SYS_ID 203.** PX4 may ignore
+  `HIL_SENSOR`/`HIL_GPS`, or never produce `HIL_ACTUATOR_CONTROLS`, until it has
+  seen a HEARTBEAT on the link, so the hub identifies itself as a MAVLink
+  device. The SYS_ID is 203 - distinct from the autopilot's usual 1 and the
+  generator's own default 255 - so a SYS_ID seen on the wire is unambiguous.
+- **`gz_magnetometer_unit: gauss`.** Carried over from the `px4_sitl` plan, which
+  needs it because the demo world publishes the field in gauss and PX4 reads it
+  that way; the same PX4 reads the same world with a real board, so the same unit
+  is assumed here. It is unverified on hardware and recorded as such.
+- **The board's HITL configuration is outside this setup.** Firmware, `SYS_HITL`,
+  the `HIL_ACT_FUNC*` mapping and the MAVLink instance/baud setup belong to the
+  board (see "The autopilot must be built and configured for HITL" above), not to
+  the kit. This mode records what the link does with them; it does not change
+  them. An autopilot that is not in HITL mode simply never streams
+  `HIL_ACTUATOR_CONTROLS`, and the report's `rx_mav` stays at zero.
+
+**Stop procedure.** Ctrl-C in the attached terminal ends the run; the starter
+stops the container and leaves the report. For a detached run, stop it with the
+same variables and the same compose files the run used:
+
+```sh
+PX4_HITL_GZ_OUTPUT=~/runs PX4_HITL_GZ_TEST_MODE=hitl \
+  docker compose -f docker-compose.yml -f docker-compose.hitl.yml \
+  --profile '*' down
+```
+
+**What it does not judge.** The run may show an open loop, an autopilot that does
+not arm, rates that collapse or a device that is not the intended one. Those are
+transcribed into `observations.txt` and, if they matter beyond the run, recorded
+in the task or this README - not investigated here. Closing the loop, tuning the
+autopilot, QGroundControl automation and flight quality are not this setup's
+subject, and `device-link.txt` exists so a mechanical failure can be told apart
+from the drone's behaviour. QGroundControl is not part of this mode: it would
+need the board's own telemetry link, which the hub does not own here.
+
+**Measured on this machine.** A first mechanical run (2026-12-28) with a board
+without the HITL prerequisites on `/dev/ttyACM0` produced
+`0|250/250/251/250/250|246/246|0`: the five Gazebo sensors and the hub's
+`HIL_SENSOR`/`HIL_GPS` were healthy, but no `HIL_ACTUATOR_CONTROLS` arrived, so
+nothing was published to Gazebo. That run also predated the plan's heartbeat
+agent. With a board built with `pwm_out_sim` and `SYS_HITL` set to 1, and with
+the heartbeat agent in the plan, the same kit run (2026-12-29) read
+`20|250/250/251/250/250|246/246|…`: `tx_gz` 20 Hz means the agent received
+`HIL_ACTUATOR_CONTROLS` and published `Double_V`, so the loop was closed. The
+overview's report column clips the last group once the rates lengthen the string
+(`tx_gz` is the actuator-controls evidence), and the sampled `Double_V` values
+are zero because the vehicle was disarmed. In both runs the device opened,
+`observations.txt` and `device-link.txt` were written before the hub started,
+the report's `config/` copy was byte-identical to the directory used (the kit's,
+and a private copy via `PX4_HITL_GZ_CONFIG`), and `Ctrl-C` stopped the run. Both
+are recorded as observations, not verdicts on the drone.
+
 ### Reading the TUI report
 
 The hub has no headless mode, so its report is **live-only**: it is not captured
@@ -531,7 +722,11 @@ rx HIL_SENSOR ~250.0 Hz  rx HIL_GPS ~250.0 Hz  tx HIL_ACTUATOR_CONTROLS ~50.0 Hz
 In `px4_sitl` the far-end view is PX4's console (`px4-console.log`) and the same
 reference line applies to the hub's report, with `rx_mav` at PX4's
 `HIL_ACTUATOR_CONTROLS` rate (about the sensor rate, since the simulator link
-sends one per actuator update) rather than FakeAutopilot's fixed 50 Hz.
+sends one per actuator update) rather than FakeAutopilot's fixed 50 Hz. In `hitl`
+there is no far-end log the kit may read - the autopilot is on the board - so the
+reference line is the same and only the report and `device-link.txt` are
+recorded; `rx_mav` follows the board's own settings, and 0 is a valid reading
+when the board is not in HITL mode.
 
 These are **reference values for the tester, not gates**. The ±20% figure in
 `artifacts/MHS-22-px4-hitl-gz-test-path.md` is that document's reference
@@ -541,11 +736,11 @@ tolerance; this setup asserts nothing.
 
 Every run writes one directory, `<PX4_HITL_GZ_OUTPUT>/<UTC timestamp>/`, and
 writes nothing anywhere else: not into the repository, and not into the package.
-All three modes write the same first four entries plus their own evidence:
+All four modes write the same first four entries plus their own evidence:
 
 | File | Mode | Content |
 | --- | --- | --- |
-| `config/` | all | a copy of the mounted `config/` (app configs and user plans) the run used |
+| `config/` | all | a copy of the mounted config directory (app configs and user plans) the run used |
 | `gazebo.log` | all | Gazebo's stdout and stderr, so it never writes into the hub's terminal |
 | `gazebo-version.txt` | all | `gz sim --versions`, the resolved version for the run record |
 | `topics-available.txt` | all | what the topic wait saw (`gz topic -l`) |
@@ -557,10 +752,11 @@ All three modes write the same first four entries plus their own evidence:
 | `servo_{0,1,2}-echo-converted.txt` | bridge | the `Double` each joint received through `pos_cmd_map` |
 | `motor-speed-info.txt`, `raw-actuators-info.txt` | bridge | `gz topic -i` for the motor topic and the converter's input |
 | `topics.txt` | bridge | the expected topics, their expected rate and whether they are captured |
-| `observations.txt` | agent, px4_sitl | the template the tester fills in from the TUI; `px4_sitl` adds the PX4 and link facts |
+| `observations.txt` | agent, px4_sitl, hitl | the template the tester fills in from the TUI; `px4_sitl` adds the PX4 and link facts, `hitl` the device and link facts |
 | `FakeAutopilot.log` | agent | FakeAutopilot's stdout and stderr, one rate line per second |
-| `gz-topic-imu.log`, `gz-topic-air_pressure.log`, `gz-topic-magnetometer.log`, `gz-topic-navsat.log`, `gz-topic-pose.log`, `gz-topic-raw_actuators.log` | agent, px4_sitl | one line-buffered `gz topic -f` stream per topic |
-| `raw-actuators-sample.txt` | agent, px4_sitl | one `gz topic -e -n 1` sample of the agent's actuator output |
+| `gz-topic-imu.log`, `gz-topic-air_pressure.log`, `gz-topic-magnetometer.log`, `gz-topic-navsat.log`, `gz-topic-pose.log`, `gz-topic-raw_actuators.log` | agent, px4_sitl, hitl | one line-buffered `gz topic -f` stream per topic |
+| `raw-actuators-sample.txt` | agent, px4_sitl, hitl | one `gz topic -e -n 1` sample of the agent's actuator output |
+| `device-link.txt` | hitl | the plan's `device_path` and `baud_rate`, the device node's type/owner/mode, and the serial nodes the container can see |
 | `socat.log` | px4_sitl | the listener's own log: the accepted connection and the PTY it created |
 | `px4-link.txt` | px4_sitl | the socat command, the PTY symlink and slave, and the established socket |
 | `px4-version.txt` | px4_sitl | PX4's tag and resolved commit, the build commands, the airframe and the exact run command |
@@ -578,9 +774,12 @@ cleanly), the files stay owned by root - the entrypoint warns when it knows, and
 **The variables are interpolated for every compose command.** `:?` in the report
 mount means compose refuses to do anything in a shell without
 `PX4_HITL_GZ_OUTPUT`, including `docker compose down` and
-`docker compose config`. `start-test.sh` exports both for its own compose calls;
-a manual `docker compose` command (inspection, `exec`, `down`) still needs the
-same values in that shell.
+`docker compose config`. `start-test.sh` exports the three variables compose
+interpolates (`PX4_HITL_GZ_OUTPUT`, `PX4_HITL_GZ_TEST_MODE`,
+`PX4_HITL_GZ_CONFIG`) for its own compose calls; a manual `docker compose`
+command (inspection, `exec`, `down`) still needs the same values in that shell,
+and for `hitl` it also needs both compose files (`-f docker-compose.yml -f
+docker-compose.hitl.yml`), or compose treats the run as a different project.
 
 ## Reading a bridge run
 
@@ -650,39 +849,43 @@ must carry a compatible `lib/`.
 | Change | Mode | Rebuild needed |
 | --- | --- | --- |
 | `gz_double_v_bridge` | `bridge` | the package (override), not the image |
-| `mavlink_hub` or `mavlink_hub_gz_agent` | `agent`, `px4_sitl` | the package (override), not the image |
-| the model, the world, a script, the config | `bridge` and/or `agent` and/or `px4_sitl` | none |
+| `mavlink_hub` or `mavlink_hub_gz_agent` | `agent`, `px4_sitl`, `hitl` | the package (override), not the image |
+| the model, the world, a script, the config | `bridge` and/or `agent` and/or `px4_sitl` and/or `hitl` | none |
 | FakeAutopilot | `agent` | the image (its binary is baked) |
 | PX4 itself, `px4-sitl/entrypoint.sh`, `px4-sitl/startup.sh` | `px4_sitl` | only the px4-sitl image, and only for PX4 itself |
 
-`px4_sitl` runs the same package as `agent`, so a package change is observed by
-both; the difference is only what is on the far side of the MAVLink link.
+`px4_sitl` and `hitl` run the same package as `agent`, so a package change is
+observed by all three; the difference is only what is on the far side of the
+MAVLink link.
 
 **Building the package against a local dependency.** The superbuild clones its
 dependencies, so a local checkout is not used by default. To try one, temporarily
 point that dependency's `GIT_REPOSITORY` in `bundles/px4_hitl_gz.cmake` at the
 local clone and commit the work first: `ExternalProject` clones the repository, so
 uncommitted changes in it are invisible. Then build the package and run the kit
-with `PX4_HITL_GZ_PACKAGE` set to it - the same `up` command, no second compose
-file. A proper source-override flag in `add_mhp_dependency` would remove the
-temporary edit, but that is a build/CI concern with its own consumers, not part
-of this setup.
+with `PX4_HITL_GZ_PACKAGE` set to it - the same starter, no second script. A
+proper source-override flag in `add_mhp_dependency` would remove the temporary
+edit, but that is a build/CI concern with its own consumers, not part of this
+setup.
 
-**The config lives outside the package.** `config/` is mounted at
+**The config lives outside the package.** The config directory is mounted at
 `/px4_hitl_gz-config`, and the hub is launched as
 `$PX4_HITL_GZ_ROOT/mavlink_hub --config /px4_hitl_gz-config/hub.json` (or
-`hub-px4-sitl.json`) through the package launcher, never as `bin/mavlink_hub`.
-The launcher `cd`s to the package root, so the config's `plugins/...` paths
-resolve inside the package and its `path_to_startup_user_plan` is absolute to the
-mount - a relative plan path would resolve inside the package and never find the
-mount. That is the one deliberate difference from the package's rendered
-`config/udp.json`, and the reason the config is not mounted over the package's
-own `config/` or `user-plan/`. The `px4_sitl` plan is the package's `serial` plan
-with one difference - its `device_path` is the kit's `/tmp/px4sim` instead of a
-`/dev/ttyUSB*` - and it keeps the heartbeat agent, which the `agent` plan drops
-because FakeAutopilot ignores HEARTBEAT. Both plans load the same `gz_agent` with
-the same vehicle, world and send rate, so what a run observes does not change
-with the far end.
+`hub-px4-sitl.json`, or `hub-hitl.json`) through the package launcher, never as
+`bin/mavlink_hub`. The launcher `cd`s to the package root, so the config's
+`plugins/...` paths resolve inside the package and its `path_to_startup_user_plan`
+is absolute to the mount - a relative plan path would resolve inside the package
+and never find the mount. That is the one deliberate difference from the
+package's rendered `config/udp.json`, and the reason the config is not mounted
+over the package's own `config/` or `user-plan/`. The `px4_sitl` plan is the
+package's `serial` plan with one difference - its `device_path` is the kit's
+`/tmp/px4sim` instead of a `/dev/ttyUSB*` - and it keeps the heartbeat agent,
+which the `agent` plan drops because FakeAutopilot ignores HEARTBEAT. The `hitl`
+plan is the same serial shape on the real device, with the heartbeat agent at
+SYS_ID 203, with baud `921600` and with the magnetometer unit carried over from
+`px4_sitl`; [`hitl`](#hitl) records what it adds and leaves out. All plans load
+the same `gz_agent` with the same vehicle, world and send rate, so what a run
+observes does not change with the far end.
 
 ## What a run publishes
 
@@ -717,7 +920,7 @@ The model is commanded on:
 There are two ways in, and they are not independent: `command/raw_actuators` is
 the `gz_agent`'s output and the converter's input, while `command/motor_speed` is
 both the converter's output and the rotors' input. `bridge` drives one path at a
-time; `agent` and `px4_sitl` only read them.
+time; `agent`, `px4_sitl` and `hitl` only read them.
 
 ## What the model should show
 
@@ -739,7 +942,9 @@ the four rotors and drives the three gimbal joints to their `cmd_max` angle, and
 the model is not expected to lift. In `px4_sitl` PX4 owns the actuators and its
 mixer feeds the same converted path, but measured it never gets that far: it
 sends zeros while disarmed and does not stay armed, so the rotors stay still
-(see "Known failure" under [`px4_sitl`](#px4_sitl)). The gimbal is not part of
+(see "Known failure" under [`px4_sitl`](#px4_sitl)). In `hitl` the board owns the
+actuators, and what the model does follows the board's HITL configuration and the
+tester's input - the kit neither arms it nor judges it. The gimbal is not part of
 PX4's airframe here, so it stays at rest unless the airframe's aux outputs
 command it.
 
@@ -826,12 +1031,13 @@ the camera's frame rate is unchanged.
 
 ## Cautions
 
-- **The image is not standalone.** The entrypoint and the three check scripts
+- **The image is not standalone.** The entrypoint and the four check scripts
   are mounted at run time, not copied into the image, so editing them needs no
   rebuild. A hand-run `docker run` has to mount them too (at
   `/usr/local/bin/px4-hitl-gz-entrypoint`, `/usr/local/bin/px4-hitl-gz-check-gz-double-v-bridge`,
-  `/usr/local/bin/px4-hitl-gz-check-mavlink-hub-gz-agent` and
-  `/usr/local/bin/px4-hitl-gz-check-px4-sitl`), plus the resource
+  `/usr/local/bin/px4-hitl-gz-check-mavlink-hub-gz-agent`,
+  `/usr/local/bin/px4-hitl-gz-check-px4-sitl` and
+  `/usr/local/bin/px4-hitl-gz-check-hitl`), plus the resource
   tree at `/gazebo-resources`, the config at `/px4_hitl_gz-config` and a writable
   directory at `/px4_hitl_gz-report`; the entrypoint sets
   `GZ_SIM_RESOURCE_PATH` to the resource mount's `models/` directory itself,
@@ -839,7 +1045,22 @@ the camera's frame rate is unchanged.
   `GZ_SIM_SYSTEM_PLUGIN_PATH` to the package root's `gz-plugins/`. Compose is the
   supported way to run it. The `px4_sitl` mode's two containers are coupled by a
   named volume (`px4-sitl-shared`) and one published loopback port (`4560`), so a
-  hand-run needs both sides of that too.
+  hand-run needs both sides of that too. The `hitl` mode needs the one device
+  mapping from `docker-compose.hitl.yml`, and a hand-run has to pass it too.
+- **`hitl` is the only mode that needs compose files the starter chooses.** The
+  USB device lives in `docker-compose.hitl.yml`, which `start-test.sh` adds with
+  `-f` for that mode only. A manual `docker compose up` for a `hitl` run must name
+  both files (`-f docker-compose.yml -f docker-compose.hitl.yml`), or the
+  container is created with no device and the check fails before the hub starts;
+  `ps`, `exec` and `down` should carry the same pair so they describe the same run
+  as the starter.
+- **The `hitl` device is not hotplug.** Docker does not create a missing node and
+  the setup does not discover one that appears later. Plug the autopilot in
+  before the run, and stop the run before unplugging it; a device that
+  disappears mid-run is recorded in `device-link.txt`, not recovered. A host
+  udev rule that renames the node needs `PX4_HITL_GZ_DEVICE`, and a plan that
+  names a different in-container path needs both a private config directory and a
+  matching device mapping.
 - **`px4_sitl` owns ports on the host.** Its PX4 container runs with host
   networking, which is what makes QGC's `127.0.0.1:14550` link work. PX4's own
   MAVLink instances therefore listen on the host (18570 for GCS, 14580 for the
@@ -869,7 +1090,9 @@ the camera's frame rate is unchanged.
   the UDP binds are not a fault; the agent mode says so in `observations.txt`.
   The hub and FakeAutopilot may report 0 in the first seconds. In `px4_sitl` the
   transient is longer: PX4 boots, the estimator aligns, and the hub and PX4 find
-  each other over the PTY. Record the first seconds; do not judge them.
+  each other over the PTY. In `hitl` it is the board's own start-up: PX4 begins
+  streaming when it is ready, and the endpoint's first open can take a moment.
+  Record the first seconds; do not judge them.
 - **Rendering falls back to software silently.** Choosing `gazebo` or
   `gazebo-headless` is the only thing that turns hardware rendering on; if the
   toolkit is missing, Compose fails loudly (`could not select device driver ""
