@@ -27,9 +27,10 @@ notices intact, each notice next to the models it covers:
 | `models/x500_gimbal/` | Repository-level BSD-3-Clause, Copyright (c) 2022 PX4 Autopilot for Drones (`models/x500_gimbal/LICENSE`) |
 | `worlds/default.sdf` | Adapted from the upstream repository-level BSD-3-Clause `worlds/default.sdf`; that notice ships with the two models above, and the changes are listed below |
 
-The models' `model.config` authors are unchanged. This bundle adds no licence of
-its own; the third-party terms of the whole tool set are accounted for
-separately by the ecosystem's own licence work.
+The models' `model.config` authors are unchanged. The repository's own code
+(bundles, CMake helpers and the test kit) is covered by the root
+[`LICENSE`](../../LICENSE), which is not one of the notices below and does not
+cover the models; each vendored model keeps carrying its own per-model notice.
 
 **No ARRC content is included in this tree.** No file, mesh, texture, path or
 team identifier from the private ARRC/FS models was copied; the only thing taken
