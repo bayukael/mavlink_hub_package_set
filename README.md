@@ -432,3 +432,7 @@ add_mhp_dependency(<comp-b>
     DEPENDS <comp-a>
 )
 ```
+
+## License
+
+This repository's own code is released under the BSD 3-Clause License (SPDX: `BSD-3-Clause`); the full terms are in [`LICENSE`](./LICENSE). The PX4/Rudis Gazebo models and world under `resources/px4_hitl_gz/gazebo-resources/` keep their own BSD-3-Clause notices and are not covered by this file.
