@@ -48,7 +48,7 @@ test/px4_hitl_gz/
 │   ├── hub-px4-sitl.json            # the same app config, pointing at the plan below
 │   ├── user-plan-px4-sitl.json      # one serial endpoint on the socat PTY + heartbeat + gz_agent
 │   ├── hub-hitl.json                # the same app config, pointing at the plan below
-│   └── user-plan-hitl.json          # one serial endpoint on the USB device + gz_agent
+│   └── user-plan-hitl.json          # one serial endpoint on the USB device + heartbeat (SYS_ID 203) + gz_agent
 ├── override-placeholder/README      # inert mount source when PX4_HITL_GZ_PACKAGE is unset
 ├── px4-sitl/                        # PX4 SITL: its own image, its entrypoint and its startup script
 │   ├── Dockerfile                   # builds px4_sitl_default from the v1.16.2 tag
@@ -540,13 +540,13 @@ alignment and the hub's plugin load. They are observed, not judged.
 
 ### `hitl`
 
-Observes **the packaged hub with a `gz_agent`, with the real autopilot as the far
-end** of the MAVLink link. It is `px4_sitl` with the simulated autopilot replaced
-by the board the tester plugged in: the same world, the same package, the same
-report directory, the same topic loggers and the same report template, extended
-with the device and link facts. It is the setup side of the L2 real-Pixhawk rung
-in `artifacts/MHS-22-px4-hitl-gz-test-path.md`; judging that run is not this
-mode's job.
+Observes **the packaged hub with a `gz_agent` and a heartbeat agent, with the real
+autopilot as the far end** of the MAVLink link. It is `px4_sitl` with the
+simulated autopilot replaced by the board the tester plugged in: the same world,
+the same package, the same report directory, the same topic loggers and the same
+report template, extended with the device and link facts. It is the setup side of
+the L2 real-Pixhawk rung in `artifacts/MHS-22-px4-hitl-gz-test-path.md`; judging
+that run is not this mode's job.
 
 - **Runs:** Gazebo (the entrypoint), then `check-hitl.sh`. The check reads the
   device and baud rate from the plan (`config/user-plan-hitl.json`), refuses a
@@ -554,8 +554,11 @@ mode's job.
   starts one `gz topic -f` logger per observed topic, one bounded
   `gz topic -e -n 1` sample of the hub's actuator output, and then the hub in the
   foreground with `config/hub-hitl.json`. The serial endpoint opens the USB
-  device; the `gz_agent` publishes `HIL_SENSOR`/`HIL_GPS` and converts the
-  autopilot's `HIL_ACTUATOR_CONTROLS` into `Double_V`.
+  device; the plan's `heartbeat_generator` sends a 1 Hz HEARTBEAT with MAVLink
+  SYS_ID 203 on the same endpoint, so the autopilot recognises the hub as a
+  MAVLink device before it is asked to trust the HIL streams; the `gz_agent`
+  publishes `HIL_SENSOR`/`HIL_GPS` and converts the autopilot's
+  `HIL_ACTUATOR_CONTROLS` into `Double_V`.
 - **Ends:** when the tester stops it with Ctrl-C. The check forwards the signal to
   the hub, stops its loggers, and `start-test.sh` removes the container.
 - **Reports:** `observations.txt` (the hub template plus the device and link
@@ -634,15 +637,14 @@ PX4_HITL_GZ_TEST_MODE=hitl PX4_HITL_GZ_CONFIG=~/my-px4-hitl-gz-config \
   ./start-test.sh
 ```
 
-**What the plan deliberately leaves out.** The requested plan is one serial
-endpoint and one `gz_agent`, so three things are recorded here rather than added
-silently:
+**What the plan adds and leaves out.** Three things are recorded here rather
+than left implicit:
 
-- **No `heartbeat_generator`.** PX4 needs HEARTBEAT to recognise a MAVLink
-  device, which is why the `px4_sitl` plan carries one; whether the real
-  autopilot needs it for this link is an open question for review, not a
-  conclusion this setup has verified. A tester can add the agent in a private
-  copy of the plan.
+- **A `heartbeat_generator` at 1 Hz with MAVLink SYS_ID 203.** PX4 may ignore
+  `HIL_SENSOR`/`HIL_GPS`, or never produce `HIL_ACTUATOR_CONTROLS`, until it has
+  seen a HEARTBEAT on the link, so the hub identifies itself as a MAVLink
+  device. The SYS_ID is 203 - distinct from the autopilot's usual 1 and the
+  generator's own default 255 - so a SYS_ID seen on the wire is unambiguous.
 - **`gz_magnetometer_unit: gauss`.** Carried over from the `px4_sitl` plan, which
   needs it because the demo world publishes the field in gauss and PX4 reads it
   that way; the same PX4 reads the same world with a real board, so the same unit
@@ -673,18 +675,22 @@ subject, and `device-link.txt` exists so a mechanical failure can be told apart
 from the drone's behaviour. QGroundControl is not part of this mode: it would
 need the board's own telemetry link, which the hub does not own here.
 
-**Measured on this machine.** A first mechanical run (2026-12-28) with the board
-on `/dev/ttyACM0` produced `0|250/250/251/250/250|246/246|0` in the TUI, steady
-for the duration of the run: the five Gazebo sensors at 250 Hz,
-`HIL_SENSOR`/`HIL_GPS` at the plan's 250 Hz, zero `HIL_ACTUATOR_CONTROLS` and
-therefore zero `tx_gz`. The device opened, `observations.txt` and
-`device-link.txt` were written before the hub started, the report's `config/`
-copy was byte-identical to the directory used (the kit's, and a private copy via
-`PX4_HITL_GZ_CONFIG`), and `Ctrl-C` stopped the run. That board did not carry the
-HITL prerequisites above. The same kit run with a board built with `pwm_out_sim`
-and `SYS_HITL` set to 1 closed the loop and the demo flew, so the zero `rx_mav`
-belonged to the board's configuration, not to the link or the kit. Both are
-recorded as observations, not verdicts on the drone.
+**Measured on this machine.** A first mechanical run (2026-12-28) with a board
+without the HITL prerequisites on `/dev/ttyACM0` produced
+`0|250/250/251/250/250|246/246|0`: the five Gazebo sensors and the hub's
+`HIL_SENSOR`/`HIL_GPS` were healthy, but no `HIL_ACTUATOR_CONTROLS` arrived, so
+nothing was published to Gazebo. That run also predated the plan's heartbeat
+agent. With a board built with `pwm_out_sim` and `SYS_HITL` set to 1, and with
+the heartbeat agent in the plan, the same kit run (2026-12-29) read
+`20|250/250/251/250/250|246/246|…`: `tx_gz` 20 Hz means the agent received
+`HIL_ACTUATOR_CONTROLS` and published `Double_V`, so the loop was closed. The
+overview's report column clips the last group once the rates lengthen the string
+(`tx_gz` is the actuator-controls evidence), and the sampled `Double_V` values
+are zero because the vehicle was disarmed. In both runs the device opened,
+`observations.txt` and `device-link.txt` were written before the hub started,
+the report's `config/` copy was byte-identical to the directory used (the kit's,
+and a private copy via `PX4_HITL_GZ_CONFIG`), and `Ctrl-C` stopped the run. Both
+are recorded as observations, not verdicts on the drone.
 
 ### Reading the TUI report
 
@@ -875,11 +881,11 @@ over the package's own `config/` or `user-plan/`. The `px4_sitl` plan is the
 package's `serial` plan with one difference - its `device_path` is the kit's
 `/tmp/px4sim` instead of a `/dev/ttyUSB*` - and it keeps the heartbeat agent,
 which the `agent` plan drops because FakeAutopilot ignores HEARTBEAT. The `hitl`
-plan is the same serial shape on the real device, without the heartbeat agent,
-with baud `921600` and with the magnetometer unit carried over from `px4_sitl`;
-[`hitl`](#hitl) records what it deliberately leaves out. All plans load the same
-`gz_agent` with the same vehicle, world and send rate, so what a run observes does
-not change with the far end.
+plan is the same serial shape on the real device, with the heartbeat agent at
+SYS_ID 203, with baud `921600` and with the magnetometer unit carried over from
+`px4_sitl`; [`hitl`](#hitl) records what it adds and leaves out. All plans load
+the same `gz_agent` with the same vehicle, world and send rate, so what a run
+observes does not change with the far end.
 
 ## What a run publishes
 

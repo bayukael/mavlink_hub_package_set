@@ -3,9 +3,10 @@
 // /px4_hitl_gz-config/hub-hitl.json`).
 //
 // Identical to hub.json except for the startup plan it applies: the hitl plan
-// carries the serial endpoint on the real autopilot's USB device, which the
-// agent mode's plan deliberately leaves out. The library lists stay the same, so
-// the run exercises the package's own plugin set.
+// carries the serial endpoint on the real autopilot's USB device and the
+// heartbeat agent (MAVLink SYS_ID 203) the board may need before it trusts the
+// HIL streams, which the agent mode's plan deliberately leaves out. The library
+// lists stay the same, so the run exercises the package's own plugin set.
 //
 // The plan path is absolute on purpose: the config directory is mounted at
 // /px4_hitl_gz-config, so a custom directory works only if its own hub-hitl.json

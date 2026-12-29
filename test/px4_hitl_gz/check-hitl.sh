@@ -56,6 +56,7 @@ Usage: px4-hitl-gz-check-hitl [--help]
 
 Runs the hitl mode of the px4_hitl_gz test setup in the world the entrypoint
 started. The real autopilot is on the USB serial device the plan names; the
+plan's heartbeat agent identifies the hub as a MAVLink device (SYS_ID 203), the
 packaged hub with a gz_agent turns the Gazebo sensors into HIL_SENSOR/HIL_GPS,
 turns the autopilot's HIL_ACTUATOR_CONTROLS into Double_V, and the TUI reports
 the four rates live.
@@ -178,6 +179,11 @@ device facts before blaming the hub:
 
   device-link.txt    the device node, its permissions, the plan's device_path and
                      baud_rate, and the serial nodes the container can see
+
+The plan also sends a HEARTBEAT on that link (MAVLink SYS_ID 203, 1 Hz), because
+an autopilot may ignore HIL_SENSOR/HIL_GPS or never produce
+HIL_ACTUATOR_CONTROLS until a MAVLink device has identified itself. Its agent is
+named heartbeat in the hub's agent list.
 
 This setup does not judge the drone. It records what the link and the hub do.
 An open loop, an autopilot that does not arm, a rate that collapses and a device

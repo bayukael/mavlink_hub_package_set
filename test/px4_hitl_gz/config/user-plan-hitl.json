@@ -1,5 +1,6 @@
 // Startup plan for the px4_hitl_gz test setup's hitl mode: one serial endpoint on
-// the real autopilot's USB device and one gz_agent on the kit's demo world.
+// the real autopilot's USB device, a heartbeat agent and one gz_agent on the
+// kit's demo world.
 //
 // What differs from the px4_sitl mode's plan and why:
 //
@@ -11,11 +12,12 @@
 //   - baud_rate is 921600, the starting value for a USB CDC ACM link. It has no
 //     meaning over USB CDC - PX4 treats /dev/ttyACM* as a fast link - but the
 //     transport requires it, and a real UART would need it to match the board;
-//   - there is deliberately no heartbeat_generator. PX4 needs HEARTBEAT to
-//     recognise a MAVLink device, so the px4_sitl plan carries one, but the
-//     requested hitl plan is one serial endpoint and one gz_agent. Whether the
-//     real autopilot needs a heartbeat agent is an open question recorded for
-//     review, not something this plan adds silently.
+//   - the heartbeat agent is present at 1 Hz with MAVLink SYS_ID 203. PX4 may not
+//     listen to HIL_SENSOR/HIL_GPS, or may never produce
+//     HIL_ACTUATOR_CONTROLS, until it has seen a HEARTBEAT on the link, so the
+//     hub has to identify itself as a MAVLink device. 203 is chosen to be
+//     distinct from the autopilot's default (1) and the generator's own default
+//     (255), so a SYS_ID seen on the wire is unambiguous;
 //
 //   - the gz_agent reads the world's magnetometer as gauss, not tesla, exactly as
 //     the px4_sitl plan does. The demo world's magnetometer publishes ~0.48 in a
@@ -30,8 +32,8 @@
 // Everything else is the same as the other hub plans: the same vehicle
 // (x500_gimbal), the same world (default), the same gz_agent topics and the same
 // 250 Hz send rate. The plan is the only place agents are instantiated, so the
-// hub config's library list carries heartbeat_generator and presence_monitor even
-// though this plan starts only the gz_agent.
+// hub config's library list carries heartbeat_generator and presence_monitor; this
+// plan starts the heartbeat and the gz_agent.
 {
   "policy": "best_effort",
   "endpoint_list": [
@@ -46,6 +48,15 @@
     }
   ],
   "agent_list": [
+    {
+      "name": "heartbeat",
+      "type": "heartbeat_generator",
+      "config": {
+        "heartbeat_freq": "1",
+        "mavlink_sysid": "203"
+      },
+      "start_on_create": true
+    },
     {
       "name": "gz_bridge",
       "type": "gz_agent",
