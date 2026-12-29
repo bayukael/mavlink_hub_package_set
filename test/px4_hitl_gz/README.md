@@ -98,7 +98,10 @@ a host-side compose file like `start-test.sh`: it is added with `-f` for the
   run. The device is the one thing the image cannot supply: `docker-compose.hitl.yml`
   maps it into the container, and there is no hotplug support. The default is
   `/dev/ttyACM0`; see [`hitl`](#hitl) for the mapping, the device override and the
-  host permission requirement. No host toolchain is needed.
+  host permission requirement. The autopilot also has to be built and configured
+  for HITL (a firmware with `pwm_out_sim`, and `SYS_HITL` set to 1); that is the
+  board's side and the [`hitl`](#hitl) section says what it needs. No host
+  toolchain is needed.
 
 ## Build
 
@@ -596,6 +599,26 @@ not waited for or recovered. A different device needs both halves changed: set
 same path, which means a copy of `config/` selected with `PX4_HITL_GZ_CONFIG`
 (see below) rather than an edit to the kit.
 
+**The autopilot must be built and configured for HITL.** This is the board side,
+the one prerequisite the kit cannot check for you, and the first thing to look at
+when `rx_mav` and `tx_gz` stay at 0 while the Gazebo side looks healthy:
+
+- **`SYS_HITL` = 1 ("HITL Enabled").** With that parameter off, PX4 does not run
+  its HITL path: it ignores the hub's `HIL_SENSOR`/`HIL_GPS` and never streams
+  `HIL_ACTUATOR_CONTROLS`, whatever the firmware contains. Set it from the
+  tester's parameter editor (QGroundControl's parameter page) before the run.
+- **A firmware that builds the `pwm_out_sim` module
+  (`CONFIG_MODULES_SIMULATION_PWM_OUT_SIM=y`).** Stock PX4 `v1.16.2` does not
+  build it for the FMU-v6X: `boards/px4/fmu-v6x/default.px4board` has
+  `CONFIG_DRIVERS_PWM_OUT=y` but no `pwm_out_sim`, and the module's Kconfig
+  defaults to `n`. Without the module there is no actuator output to send, so
+  the loop cannot close. A working board was built from a `hitl.px4board` placed
+  beside `default.px4board` in `boards/px4/fmu-v6x/` - a copy of it with that one
+  line added - and, with `SYS_HITL` set to 1, the demo closed the loop and flew.
+
+Both are board and firmware facts, not kit settings: the kit records them (the
+report's `rx_mav`/`tx_gz` and `device-link.txt`) and changes neither.
+
 **The config directory.** `PX4_HITL_GZ_CONFIG` selects the directory mounted at
 `/px4_hitl_gz-config`. The kit's own `config/` is used when it is unset; set, the
 named directory must supply the selected mode's files - for `hitl`,
@@ -626,8 +649,9 @@ silently:
   is assumed here. It is unverified on hardware and recorded as such.
 - **The board's HITL configuration is outside this setup.** Firmware, `SYS_HITL`,
   the `HIL_ACT_FUNC*` mapping and the MAVLink instance/baud setup belong to the
-  board, not to the kit. This mode records what the link does with them; it does
-  not change them. An autopilot that is not in HITL mode simply never streams
+  board (see "The autopilot must be built and configured for HITL" above), not to
+  the kit. This mode records what the link does with them; it does not change
+  them. An autopilot that is not in HITL mode simply never streams
   `HIL_ACTUATOR_CONTROLS`, and the report's `rx_mav` stays at zero.
 
 **Stop procedure.** Ctrl-C in the attached terminal ends the run; the starter
@@ -649,17 +673,18 @@ subject, and `device-link.txt` exists so a mechanical failure can be told apart
 from the drone's behaviour. QGroundControl is not part of this mode: it would
 need the board's own telemetry link, which the hub does not own here.
 
-**Measured on this machine (2026-12-28).** A mechanical run with the board on
-`/dev/ttyACM0` produced `0|250/250/251/250/250|246/246|0` in the TUI, steady for
-the duration of the run: the five Gazebo sensors at 250 Hz, `HIL_SENSOR`/`HIL_GPS`
-at the plan's 250 Hz, zero `HIL_ACTUATOR_CONTROLS` and therefore zero `tx_gz`.
-The device opened, `observations.txt` and `device-link.txt` were written before
-the hub started, the report's `config/` copy was byte-identical to the directory
-used (the kit's, and a private copy via `PX4_HITL_GZ_CONFIG`), and `Ctrl-C`
-stopped the run. The zero `rx_mav` is consistent with a board that is not in
-HITL mode - firmware, `SYS_HITL` and the HIL actuator mapping are the board's
-configuration, which this setup neither reads nor sets - and is recorded here as
-an observation, not a fault of the kit or of the drone.
+**Measured on this machine.** A first mechanical run (2026-12-28) with the board
+on `/dev/ttyACM0` produced `0|250/250/251/250/250|246/246|0` in the TUI, steady
+for the duration of the run: the five Gazebo sensors at 250 Hz,
+`HIL_SENSOR`/`HIL_GPS` at the plan's 250 Hz, zero `HIL_ACTUATOR_CONTROLS` and
+therefore zero `tx_gz`. The device opened, `observations.txt` and
+`device-link.txt` were written before the hub started, the report's `config/`
+copy was byte-identical to the directory used (the kit's, and a private copy via
+`PX4_HITL_GZ_CONFIG`), and `Ctrl-C` stopped the run. That board did not carry the
+HITL prerequisites above. The same kit run with a board built with `pwm_out_sim`
+and `SYS_HITL` set to 1 closed the loop and the demo flew, so the zero `rx_mav`
+belonged to the board's configuration, not to the link or the kit. Both are
+recorded as observations, not verdicts on the drone.
 
 ### Reading the TUI report
 

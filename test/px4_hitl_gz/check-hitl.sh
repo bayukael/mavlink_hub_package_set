@@ -182,8 +182,10 @@ device facts before blaming the hub:
 This setup does not judge the drone. It records what the link and the hub do.
 An open loop, an autopilot that does not arm, a rate that collapses and a device
 that is not the intended one are observations to transcribe, not failures of
-this run. The board's own HITL configuration (firmware, SYS_HITL, the HIL
-actuator function mapping) is outside this setup and is recorded, not changed.
+this run. The board's own HITL prerequisites (firmware with pwm_out_sim,
+SYS_HITL set to 1, the HIL actuator function mapping) are outside this setup and
+are recorded, not changed; without them no HIL_ACTUATOR_CONTROLS reaches the hub.
+See the hitl mode in README.md.
 
 elapsed  tx_gz  rx_gz (imu/baro/mag/pose/navsat)  tx_mav  rx_mav
 -------  -----  -------------------------------  ------  ------
