@@ -13,6 +13,7 @@
 #     ├── plugins/                empty (the minimal bundle ships no plugins)
 #     ├── config/default.json
 #     ├── user-plan/default.json
+#     ├── LICENSES/               the bundled projects' notices and their map
 #     └── README.md
 
 set(MHP_PACKAGE_ENABLED ON)
@@ -37,6 +38,10 @@ set(MHP_PACKAGE_CONFIGS default)
 set(MHP_PACKAGE_USER_PLANS default)
 set(MHP_PACKAGE_LAUNCHER "mavlink_hub")
 set(MHP_PACKAGE_README "README.md")
+
+# SPDX identifier of the license every project in this ecosystem carries; the
+# engine names the texts it collects from <prefix>/share/doc/*/LICENSE after it.
+set(MHP_PACKAGE_LICENSE_SPDX "BSD-3-Clause")
 
 # The minimal bundle's resources are also installed as examples under
 # <prefix>/share/mavlink_hub_package_set/minimal/ (unchanged since MHS-19).

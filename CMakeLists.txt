@@ -61,6 +61,16 @@ if(EXISTS "${MHP_PACKAGE_MANIFEST}")
 endif()
 
 # ---------------------------------------------------------------------------
+# Install this repository's own license into the shared prefix, before the
+# runtime package is assembled, so the package engine finds it in
+# <prefix>/share/doc/mavlink_hub_package_set/LICENSE along with the licenses the
+# bundle's dependencies install for themselves.
+# ---------------------------------------------------------------------------
+include(GNUInstallDirs)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+    DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+
+# ---------------------------------------------------------------------------
 # Install the selected bundle's example resources (app config, UserPlan
 # documents) so a bundle consumer can find them under
 # <prefix>/share/mavlink_hub_package_set/<bundle>/ . Only the selected bundle's
@@ -107,6 +117,7 @@ if(MHP_PACKAGE_ENABLED)
         set(MHP_PACKAGE_LAUNCHER \"${MHP_PACKAGE_LAUNCHER}\")
         set(MHP_PACKAGE_GAZEBO_RESOURCES_DIR \"${MHP_PACKAGE_GAZEBO_RESOURCES_DIR}\")
         set(MHP_PACKAGE_GZ_ENV \"${MHP_PACKAGE_GZ_ENV}\")
+        set(MHP_PACKAGE_LICENSE_SPDX \"${MHP_PACKAGE_LICENSE_SPDX}\")
         set(MHP_PACKAGE_README \"${MHP_PACKAGE_README}\")
         include(\"${CMAKE_CURRENT_SOURCE_DIR}/cmake/make_runtime_package.cmake\")
     ")

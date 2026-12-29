@@ -16,6 +16,8 @@
 #     ├── mavlink_hub                launcher
 #     ├── gz-env.sh                  Gazebo environment script (when the manifest
 #     │                              names one); sourced, never executed
+#     ├── LICENSES/                  the notices of the bundled projects, one file
+#     │                              per distinct text, plus the project map
 #     └── README.md
 #
 # One engine serves every bundle: the bundle-specific input comes from a package
@@ -42,6 +44,8 @@
 #   MHP_PACKAGE_LAUNCHER         launcher file name in the resources directory
 #   MHP_PACKAGE_GZ_ENV           Gazebo environment script name in the resources
 #                                directory (optional)
+#   MHP_PACKAGE_LICENSE_SPDX     SPDX identifier of the ecosystem's own license,
+#                                used to name the collected texts
 #   MHP_PACKAGE_README           README file name in the resources directory
 #
 # The package directory is cleared first and nothing outside it is written, so
@@ -268,6 +272,143 @@ file(INSTALL DESTINATION "${_package}" TYPE FILE
   FILES "${MHP_PACKAGE_RESOURCES_DIR}/${MHP_PACKAGE_README}")
 
 # ---------------------------------------------------------------------------
+# Licenses. Clause 2 of BSD-3-Clause requires a binary redistribution to
+# reproduce the notice, and a package is one: every project the bundle installed
+# into the prefix carries its own text at <prefix>/share/doc/<project>/LICENSE
+# (each repository's `install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})`).
+# Those directories are also the only component list this engine has, so the same
+# glob produces both the notices and their per-project attribution.
+#
+# One file per distinct text: the ecosystem's repositories ship one byte-identical
+# BSD-3-Clause file, so hashing deduplicates them into a single BSD-3-Clause.txt
+# instead of twelve copies, while the map in LICENSES/README.md keeps every
+# project's attribution. If the texts ever diverge, the hashes split and each
+# distinct text keeps its own file, named by SPDX identifier plus a short content
+# hash so one text never overwrites another.
+# ---------------------------------------------------------------------------
+if(NOT MHP_PACKAGE_LICENSE_SPDX)
+  message(FATAL_ERROR
+    "Cannot build the ${MHP_PACKAGE_NAME} package: MHP_PACKAGE_LICENSE_SPDX is "
+    "not set. The manifest must name the SPDX identifier of the license the "
+    "bundle's own projects carry.")
+endif()
+
+file(GLOB _doc_dirs LIST_DIRECTORIES true "${_prefix}/share/doc/*")
+set(_license_hashes)
+set(_license_projects)
+set(_projects_without_license)
+foreach(_doc_dir IN LISTS _doc_dirs)
+  if(NOT IS_DIRECTORY "${_doc_dir}")
+    continue()
+  endif()
+  get_filename_component(_project "${_doc_dir}" NAME)
+  if(EXISTS "${_doc_dir}/LICENSE")
+    file(SHA256 "${_doc_dir}/LICENSE" _hash)
+    if(NOT DEFINED _license_source_${_hash})
+      set(_license_source_${_hash} "${_doc_dir}/LICENSE")
+      list(APPEND _license_hashes "${_hash}")
+    endif()
+    set(_license_file_of_${_project} "${_hash}")
+    list(APPEND _license_projects "${_project}")
+  else()
+    list(APPEND _projects_without_license "${_project}")
+  endif()
+endforeach()
+
+# A package that ships binaries without a notice must not be produced at all:
+# a dependency that stops installing its license is a distribution defect, not a
+# cosmetic gap.
+list(LENGTH _license_hashes _license_hash_count)
+if(_license_hash_count EQUAL 0)
+  message(FATAL_ERROR
+    "Cannot build the ${MHP_PACKAGE_NAME} package: no license file found under "
+    "'${_prefix}/share/doc/*/LICENSE', so the package would redistribute "
+    "binaries without reproducing the notice. Every bundled project must install "
+    "its LICENSE into the install prefix "
+    "(install(FILES LICENSE DESTINATION \${CMAKE_INSTALL_DOCDIR})).")
+endif()
+
+set(_package_licenses "${_package}/LICENSES")
+file(MAKE_DIRECTORY "${_package_licenses}")
+set(_license_files)
+set(_license_single_file)
+foreach(_hash IN LISTS _license_hashes)
+  if(_license_hash_count EQUAL 1)
+    set(_license_filename "${MHP_PACKAGE_LICENSE_SPDX}.txt")
+  else()
+    string(SUBSTRING "${_hash}" 0 8 _hash_short)
+    set(_license_filename "${MHP_PACKAGE_LICENSE_SPDX}-${_hash_short}.txt")
+  endif()
+  set(_license_filename_of_${_hash} "${_license_filename}")
+  file(INSTALL DESTINATION "${_package_licenses}" TYPE FILE
+    FILES "${_license_source_${_hash}}"
+    RENAME "${_license_filename}")
+  set(_license_single_file "${_license_filename}")
+  list(APPEND _license_files "${_package_licenses}/${_license_filename}")
+endforeach()
+
+# The map is what preserves attribution: a reader needs to know whose terms each
+# text is, and which of the bundled projects carries which notice.
+list(SORT _license_projects)
+set(_licenses_readme "# Licenses
+
+This package reproduces the license notices of the projects the
+`${MHP_PACKAGE_NAME}` bundle installed into its build prefix. Each of them installs
+its own notice, and the notices are shipped here unchanged, once per distinct
+license text.
+
+| Bundled project | License file |
+| --- | --- |
+")
+foreach(_project IN LISTS _license_projects)
+  set(_hash "${_license_file_of_${_project}}")
+  set(_filename "${_license_filename_of_${_hash}}")
+  string(APPEND _licenses_readme
+    "| `${_project}` | `${_filename}` |\n")
+endforeach()
+
+if(_license_hash_count EQUAL 1)
+  string(APPEND _licenses_readme "
+Every project in the table installs the same text, so it is shipped once as
+`${_license_single_file}`; the table is what records which bundled project it
+came from.
+")
+else()
+  string(APPEND _licenses_readme "
+Projects that share a file install byte-identical texts; a project with its own
+row points at the text it actually installs.
+")
+endif()
+
+string(APPEND _licenses_readme "
+The map is derived from the `share/doc/<project>/LICENSE` files present in the
+install prefix, the only component list the package is assembled from. A bundled
+project that installs documentation but no license file is therefore listed below
+instead of being dropped silently, and one that installs no documentation
+directory at all cannot appear. Third-party code vendored into this package
+keeps its own notices beside it and is not listed here.
+")
+
+if(_projects_without_license)
+  list(SORT _projects_without_license)
+  set(_without "")
+  foreach(_project IN LISTS _projects_without_license)
+    if(_without)
+      string(APPEND _without ", ")
+    endif()
+    string(APPEND _without "`${_project}`")
+  endforeach()
+  string(APPEND _licenses_readme "
+These bundled projects installed a documentation directory but no license file,
+so no notice of theirs is reproduced here: ${_without}.
+")
+endif()
+
+set(_licenses_readme_file "${_package_licenses}/README.md")
+file(WRITE "${_licenses_readme_file}" "${_licenses_readme}")
+list(APPEND _license_files "${_licenses_readme_file}")
+
+# ---------------------------------------------------------------------------
 # Guard: no text file in the package may refer to the install prefix, a
 # <PREFIX> placeholder, or the build tree. The files checked here are every
 # text file the package carries (the launcher, the Gazebo environment script,
@@ -279,6 +420,7 @@ set(_text_files
   "${_package}/${MHP_PACKAGE_LAUNCHER}"
   "${_package}/${MHP_PACKAGE_README}"
   ${_generated}
+  ${_license_files}
 )
 if(MHP_PACKAGE_GZ_ENV)
   list(APPEND _text_files "${_package}/${MHP_PACKAGE_GZ_ENV}")

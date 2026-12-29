@@ -17,11 +17,16 @@ plugins/                agent and transport plugin libraries (empty for the
                         minimal bundle)
 config/default.json     default application config
 user-plan/default.json  default user plan (no endpoints, no agents)
+LICENSES/               the notices of the bundled mavlink_hub ecosystem
+                        projects, one file per distinct text, and the map of
+                        which project each text came from
 README.md               this file
 ```
 
 `config/` holds application configs, `user-plan/` holds the user plans a config
 can point at, and `plugins/` is where transport and agent plugin libraries go.
+`LICENSES/` holds the notices of the projects this package redistributes; read
+`LICENSES/README.md` for which bundled project each license file came from.
 The launcher puts `lib/` (and `plugins/`, when present) on the runtime library
 path for you.
 

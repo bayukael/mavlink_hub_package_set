@@ -24,7 +24,7 @@ set(_MHP_COMMON_DIR "${CMAKE_CURRENT_LIST_DIR}")
 #   [CMAKE_ARGS <arg>...]
 #   [EXTRA_ARGS <arg>...])                    # appended after the standard args
 #   [SKIP_INSTALL]                            # don't run the dependency's install step
-#   [INSTALL_COPY <rel-file>...]              # copy built artifacts from <BINARY_DIR> into <prefix>/lib
+#   [INSTALL_COPY <rel-file>...]              # additionally copy built artifacts from <BINARY_DIR> into <prefix>/lib
 #
 # By default the ExternalProject runs its normal CMake install step (each
 # dependency is expected to install its own headers/libs/configs into the shared
@@ -32,12 +32,18 @@ set(_MHP_COMMON_DIR "${CMAKE_CURRENT_LIST_DIR}")
 # upstreams whose build tree already carries the artifact, e.g. a runnable
 # executable that is run straight from its build directory).
 #
-# Pass INSTALL_COPY for upstreams that produce artifacts but define no install
-# rules (e.g. runtime plugin .so files). Each <rel-file> names a file relative to
-# the dependency's build directory (<BINARY_DIR>); on install it is copied into
-# the shared install prefix's lib/ directory, so a runtime loader (e.g. mavlink_hub
-# dlopen'ing agent/transport plugins) can find it at <prefix>/lib/<rel-file>.
-# INSTALL_COPY and SKIP_INSTALL are mutually exclusive.
+# Pass INSTALL_COPY for upstreams that produce artifacts their own install step
+# does not place in the prefix (e.g. runtime plugin .so files). Each <rel-file>
+# names a file relative to the dependency's build directory (<BINARY_DIR>); on
+# install it is copied into the shared install prefix's lib/ directory, so a
+# runtime loader (e.g. mavlink_hub dlopen'ing agent/transport plugins) can find it
+# at <prefix>/lib/<rel-file>.
+#
+# INSTALL_COPY adds to the dependency's install step instead of replacing it: a
+# dependency can install files the prefix has to carry even when its binaries
+# come from the build tree - its LICENSE under share/doc/<project>/, which the
+# runtime package collects and reproduces. INSTALL_COPY and SKIP_INSTALL are
+# mutually exclusive.
 function(add_mhp_dependency name)
     cmake_parse_arguments(MHP
         "SKIP_INSTALL"
@@ -71,6 +77,11 @@ function(add_mhp_dependency name)
             INSTALL_COMMAND "${CMAKE_COMMAND}" -E echo "install step skipped")
     elseif(MHP_INSTALL_COPY)
         set(_copy_args)
+        # The dependency's own install step first, so files it installs by rule
+        # (its LICENSE, under share/doc/<project>/) reach the prefix; then the
+        # build-tree artifacts the copy list names.
+        list(APPEND _copy_args
+            COMMAND "${CMAKE_COMMAND}" --install "<BINARY_DIR>")
         foreach(_f IN LISTS MHP_INSTALL_COPY)
             list(APPEND _copy_args
                 COMMAND "${CMAKE_COMMAND}" -E copy

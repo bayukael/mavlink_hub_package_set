@@ -16,6 +16,7 @@
 #     ├── user-plan/serial.json   PX4 HITL over serial/USB
 #     ├── user-plan/udp.json      PX4 HITL over UDP
 #     ├── share/gazebo-resources/ the demo model family and the world
+#     ├── LICENSES/               the bundled projects' notices and their map
 #     └── README.md
 #
 # The Gazebo resources are the demo `x500_gimbal` model family and the `default`
@@ -80,6 +81,11 @@ set(MHP_PACKAGE_CONFIGS default udp)
 set(MHP_PACKAGE_USER_PLANS serial udp)
 set(MHP_PACKAGE_LAUNCHER "mavlink_hub")
 set(MHP_PACKAGE_README "README.md")
+
+# SPDX identifier of the license every project in this ecosystem carries. The
+# engine names the texts it collects from <prefix>/share/doc/*/LICENSE after it,
+# so the package's LICENSES/ directory is readable without opening the files.
+set(MHP_PACKAGE_LICENSE_SPDX "BSD-3-Clause")
 
 # The bundle's Gazebo models and worlds, copied verbatim into
 # share/gazebo-resources/ in the package. This is the only content the package

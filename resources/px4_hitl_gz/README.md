@@ -32,12 +32,17 @@ share/gazebo-resources/ the demo Gazebo models and the demo world:
                         models/{x500_gimbal,x500,x500_base,gimbal} and
                         worlds/default.sdf, with their licences and a README
                         describing their upstream and local deviations
+LICENSES/               the notices of the bundled mavlink_hub ecosystem
+                        projects, one file per distinct text, and the map of
+                        which project each text came from
 README.md               this file
 ```
 
 `config/` holds application configs, `user-plan/` holds the user plans a config
 points at, and `plugins/` holds the loadable agent and transport libraries. The
 launcher puts `lib/` and `plugins/` on the runtime library path for you.
+`LICENSES/` holds the notices of the projects this package redistributes: read
+`LICENSES/README.md` for which bundled project each license file came from.
 `share/gazebo-resources/` is not consumed by the hub either: it is data for the
 Gazebo process on the other side of the bridge. `gz-plugins/` is not a hub
 directory: nothing in the hub loads it. It holds the Gazebo plugin, and
